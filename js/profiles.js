@@ -62,6 +62,8 @@ export const gameWeight = (players) => (players >= 5 ? 0.5 : 1);
  * Returns per player: place, and for tracked people the rating before and after.
  */
 export function recordGame(g, seats, rec, id) {
+  const done = id && db.games.find((x) => x.id === id);
+  if (done) return done.seats; // an online game seen again (after a reload): rate it once
   const { place } = playerPlaces(g);
   const people = seats.map((s) => (s.type === 'human' ? getOrCreateProfile(s.name) : null));
   const before = seats.map((s, p) => (people[p] ? { ...people[p].rating } : aiRating(s.level)));
