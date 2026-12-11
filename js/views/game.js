@@ -27,6 +27,15 @@ const WHEN = {
   opponent: 'Opponent\'s turn', response: 'Answer a card', 'mobilize|own': 'Mobilization or your turn',
 };
 const FACE = { cancel: '⛨', kill: '✕', blank: '·' };
+// What players may see during a game, chosen at setup (practice games can show more).
+const INFO = [
+  { key: 'odds', label: 'Attack odds', def: true },
+  { key: 'deckFactions', label: 'Turn cards left for each faction', def: false },
+  { key: 'hands', label: 'How many special cards each player holds', def: true },
+  { key: 'scores', label: 'Score table and production tracker', def: true },
+  { key: 'log', label: 'Game log', def: true },
+];
+const infoDefaults = () => Object.fromEntries(INFO.map((i) => [i.key, i.def]));
 
 const shuffled = (arr) => {
   const a = [...arr];
@@ -126,8 +135,12 @@ export function createGameView(root) {
           <div class="seg seg-small">${[2, 3, 4, 5, 6, 7, 8].map((k) => `<button role="radio" aria-checked="${k === s.players}" data-act="setup-players" data-n="${k}">${k}</button>`).join('')}</div></div>
         <div class="row"><span>Factions each</span>
           <div class="seg seg-small">${opts.map((k) => `<button role="radio" aria-checked="${k === s.perPlayer}" data-act="setup-per" data-n="${k}">${k}</button>`).join('')}</div></div>
-        <div class="row"><span>Show attack odds</span>
-          <div class="seg seg-small"><button role="radio" aria-checked="${s.showOdds !== false}" data-act="setup-odds" data-v="1">On</button><button role="radio" aria-checked="${s.showOdds === false}" data-act="setup-odds" data-v="0">Off</button></div></div>
+        <details class="infoset"><summary>What players can see</summary>
+          ${INFO.map((i) => {
+            const on = (s.info || infoDefaults())[i.key];
+            return `<div class="row"><span>${i.label}</span><div class="seg seg-small"><button role="radio" aria-checked="${on}" data-act="setup-info" data-k="${i.key}" data-v="1">On</button><button role="radio" aria-checked="${!on}" data-act="setup-info" data-k="${i.key}" data-v="0">Off</button></div></div>`;
+          }).join('')}
+        </details>
         <p class="fine">${n} factions, ${roundsFor(n)} rounds. Name each player and pick a colour for each of their factions (picking a taken colour swaps it).</p>
         ${playerRows}
         <div class="actions"><button class="btn btn-primary" data-act="deal">Deal start cards</button></div>
@@ -138,13 +151,14 @@ export function createGameView(root) {
     const s = G.setup;
     const n = setupFactions();
     G.colors = setupColors().slice();
-    G.showOdds = s.showOdds !== false;
+    G.info = { ...infoDefaults(), ...(s.info || {}) };
     G.draft = {
       board: s.board,
       players: Array.from({ length: n }, (_, f) => f % s.players),
       names: Array.from({ length: s.players }, (_, p) => (s.names[p] || '').trim() || `Player ${p + 1}`),
       pile: shuffled(getBoard(s.board).CAPITALS),
       picks: [],
+      ready: true, // false while the device is being passed to the next player
     };
     persist();
   }
@@ -157,6 +171,12 @@ export function createGameView(root) {
   function draftPanel() {
     const d = G.draft;
     const f = d.picks.length;
+    if (!d.ready) {
+      return `<div class="panel"><div class="mp-title">Pass the device</div>
+        <p>Hand it to <b>${esc(d.names[d.players[f]])}</b>, who picks a start location for ${draftLabel(f)}. Picks stay hidden until everyone has chosen.</p>
+        <div class="actions"><button class="btn btn-primary" data-act="draft-ready">I'm ${esc(d.names[d.players[f]])}: show my cards</button>
+        <button class="btn" data-act="abandon">Cancel</button></div></div>`;
+    }
     const cards = d.pile.slice(0, 2);
     const b = B();
     const card = (id) => {
@@ -171,7 +191,7 @@ export function createGameView(root) {
         <div class="mp-title">Start locations</div>
         <p>${draftLabel(f)}: keep one card. The other goes to the bottom of the pile.</p>
         <div class="startcards">${cards.map(card).join('')}</div>
-        ${d.picks.length ? `<p class="fine">Chosen: ${d.picks.map((id, i) => `${chip(i)}${esc(b.SPACES.get(id).capital)}`).join(' · ')}</p>` : ''}
+        ${d.picks.length ? `<p class="fine">${d.picks.length} of ${d.players.length} chosen (hidden until everyone has picked).</p>` : ''}
         <div class="actions"><button class="btn" data-act="abandon">Cancel</button></div>
       </div>`;
   }
@@ -182,6 +202,7 @@ export function createGameView(root) {
     if (!cards.includes(id)) return;
     d.pile = [...d.pile.slice(2), cards.find((c) => c !== id)];
     d.picks.push(id);
+    d.ready = false;
     if (d.picks.length === d.players.length) {
       G.g = newGame({
         players: d.players, starts: d.picks, board: d.board, seed: (Math.random() * 2 ** 32) >>> 0,
@@ -225,7 +246,7 @@ export function createGameView(root) {
   function spaceClasses(id) {
     const g = G.g;
     if (!g) {
-      if (G.draft && G.draft.pile.slice(0, 2).includes(id)) return ['reach'];
+      if (G.draft && G.draft.ready !== false && G.draft.pile.slice(0, 2).includes(id)) return ['reach'];
       return [];
     }
     const cls = [];
@@ -304,7 +325,9 @@ export function createGameView(root) {
   function deckCounts(g) {
     const counts = new Map();
     for (const f of g.deck) counts.set(f, (counts.get(f) || 0) + 1);
-    return [...counts].sort((a, b) => a[0] - b[0]).map(([f, k]) => `<span class="deckcount">${chip(f)}${k}</span>`).join('');
+    const line = `${g.deck.length} left · ${g.drawn || 0} drawn`;
+    if (!G.info?.deckFactions) return line;
+    return `${line} ${[...counts].sort((a, b) => a[0] - b[0]).map(([f, k]) => `<span class="deckcount">${chip(f)}${k}</span>`).join('')}`;
   }
 
   function header() {
@@ -324,7 +347,7 @@ export function createGameView(root) {
         ${left ? `<span class="tb-left">${left}</span>` : ''}</div>`;
     }
     const deck = (g.phase === 'actions' && g.turn) || g.phase === 'battle'
-      ? `<div class="fine deckline">Turn deck: ${g.deck.length} card${g.deck.length === 1 ? '' : 's'} ${deckCounts(g)}</div>` : '';
+      ? `<div class="fine deckline">Turn deck: ${deckCounts(g)}</div>` : '';
     return `<div class="gamebar"><div class="fine">Round ${g.round} of ${g.rounds} · ${phase}</div>${who}${deck}</div>`;
   }
 
@@ -336,13 +359,13 @@ export function createGameView(root) {
         <div class="actions"><button class="btn btn-primary" data-act="draw">${g.round >= g.rounds ? 'Finish the game' : 'End the round'}</button></div></div>`;
     }
     return `<div class="panel"><div class="mp-title">Draw a turn card</div>
-      <p>The turn deck is shuffled. The colour drawn takes the next turn. ${g.deck.length} card${g.deck.length === 1 ? '' : 's'} left:</p>
+      <p>The turn deck is shuffled. The colour drawn takes the next turn.</p>
       <p class="deckline">${deckCounts(g)}</p>
       <div class="actions"><button class="btn btn-primary" data-act="draw">Draw turn card</button></div></div>`;
   }
 
   function oddsBar(att, def, specialDice) {
-    if (G.showOdds === false) return '';
+    if (G.info && !G.info.odds) return '';
     const o = createSolver({ ...DEFAULT_RULES, specialDice }).odds(att, def);
     return `<div class="bar"><div class="bar-att" style="width:${Math.round(o.attWin * 1000) / 10}%"></div>
         <span class="bar-l">Att ${pct(o.attWin)}</span><span class="bar-r">Def ${pct(o.defWin)}</span></div>
@@ -406,7 +429,7 @@ export function createGameView(root) {
         <p class="fine">${esc(src.name)} → ${esc(dst.name)} · ${facName(g, ownerOf(g, target))} defends with ${def} ·
           ${sit.name}: ${sit.specialDice} special ${sit.specialDice === 1 ? 'die' : 'dice'}</p>
         ${oddsBar(att, def, sit.specialDice)}
-        <p class="fine">${G.showOdds === false ? `${att} units can attack.` : `Odds assume all ${att} eligible units fight to the end, with no cards.`} You can stop after any round.</p>
+        <p class="fine">${G.info && !G.info.odds ? `${att} units can attack.` : `Odds assume all ${att} eligible units fight to the end, with no cards.`} You can stop after any round.</p>
         <div class="actions"><button class="btn btn-primary" data-act="attack">Attack</button>${cancel}</div></div>`;
     }
     const verb = a.type === 'annex' ? 'Annex' : (ownerOf(g, target) === t.faction ? 'Redeploy' : 'Move');
@@ -571,7 +594,7 @@ export function createGameView(root) {
 
   function handsPanel() {
     const g = G.g;
-    const buttons = Array.from({ length: g.players }, (_, p) => `<button class="btn btn-small${viewer === p ? ' on' : ''}" data-act="view-hand" data-p="${p}">${pName(g, p)} · ${handSize(g, p)}</button>`).join('');
+    const buttons = Array.from({ length: g.players }, (_, p) => `<button class="btn btn-small${viewer === p ? ' on' : ''}" data-act="view-hand" data-p="${p}">${pName(g, p)}${G.info?.hands === false ? '' : ` · ${handSize(g, p)}`}</button>`).join('');
     let body = '<p class="fine">Hands are secret: tap your name only when the others can\'t see the screen.</p>';
     if (viewer !== null) {
       const hand = g.cards.hands[viewer];
@@ -634,7 +657,7 @@ export function createGameView(root) {
         ${error ? `<div class="panel error">${esc(error)}</div>` : ''}
         ${cardPlay ? cardPlayPanel() : ''}
         ${mainPanel(g)}
-        ${handsPanel()}${scorePanel()}${logPanel()}
+        ${handsPanel()}${G.info?.scores === false ? '' : scorePanel()}${G.info?.log === false ? '' : logPanel()}
         <div class="map-tools"><button class="link" data-act="new">Abandon this game and start a new one</button></div>`;
     } else side = G.draft ? draftPanel() : setupPanel();
 
@@ -702,7 +725,8 @@ export function createGameView(root) {
         break;
       }
       case 'setup-name': return;
-      case 'setup-odds': G.setup.showOdds = el.dataset.v === '1'; persist(); break;
+      case 'setup-info': G.setup.info = { ...infoDefaults(), ...(G.setup.info || {}), [el.dataset.k]: el.dataset.v === '1' }; persist(); break;
+      case 'draft-ready': G.draft.ready = true; persist(); break;
       case 'deal': deal(); break;
       case 'pick': pick(el.dataset.id); break;
       case 'abandon': G.draft = null; persist(); break;

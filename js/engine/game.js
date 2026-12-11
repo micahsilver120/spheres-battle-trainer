@@ -191,6 +191,7 @@ export function buildTurnDeck(state) {
     for (let i = 0; i < cards; i++) deck.push(f);
   });
   state.deck = shuffle(state, deck);
+  state.drawn = 0; // turn cards drawn this round
   state.turn = null;
   return state.deck;
 }

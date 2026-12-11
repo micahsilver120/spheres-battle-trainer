@@ -56,6 +56,7 @@ export function activeFaction(state) {
   while (!state.turn) {
     if (!state.deck.length) { endRound(state); if (state.phase !== 'actions') return activeFaction(state); continue; }
     const f = state.deck.shift();
+    state.drawn = (state.drawn || 0) + 1;
     if (spacesOf(state, f).length) state.turn = newTurn(f);
   }
   return state.turn.faction;
