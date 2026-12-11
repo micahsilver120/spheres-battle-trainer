@@ -630,6 +630,39 @@ export function createGameView(root) {
       <p class="fine">Most spheres wins; ties go to capitals, then start cards.</p></details>`;
   }
 
+  // The printed production tracker: regional production → units, spheres × capitals, oil → turn cards.
+  function trackerPanel() {
+    const g = G.g;
+    const rows = standings(g);
+    const at = (pred) => rows.filter(pred).map((r) => chip(r.faction)).join('');
+    const units = (p) => Math.floor(Math.min(p, 49) / 3) + 1;
+    let prod = `<div class="tk-cell tk-label"><b>Prod.</b><span>units</span><span class="tk-m">${at((r) => r.production <= 0)}</span></div>`;
+    for (let p = 1; p <= 49; p++) {
+      prod += `<div class="tk-cell"><span class="tk-n">${p}</span><span class="tk-u">${units(p)}</span><span class="tk-m">${at((r) => Math.min(r.production, 49) === p)}</span></div>`;
+    }
+    let sph = '';
+    for (let k = 1; k <= 5; k++) {
+      sph += `<div class="tk-sph">${k}</div>`;
+      for (let c = 1; c <= 6; c++) {
+        sph += `<div class="tk-cap"><span>${c} cap.</span><span class="tk-m">${at((r) => Math.min(r.spheres, 5) === k && Math.min(Math.max(r.capitals, 1), 6) === c)}</span></div>`;
+      }
+    }
+    const noSphere = at((r) => r.spheres === 0);
+    let oil = '';
+    for (let o = 0; o <= 7; o++) {
+      oil += `<div class="tk-oil"><b>${o} oil</b><span>${o + 2} turns</span><span class="tk-m">${at((r) => Math.min(r.oil, 7) === o)}</span></div>`;
+    }
+    return `<details class="panel tracker" open><summary>Production tracker</summary>
+      <div class="tk-prod">${prod}</div>
+      <div class="tk-title tk-green">Spheres + capital cities</div>
+      <div class="tk-sphgrid">${sph}</div>
+      ${noSphere ? `<p class="fine">No sphere yet: ${noSphere}</p>` : ''}
+      <div class="tk-title tk-blue">Oil production</div>
+      <div class="tk-oilrow">${oil}</div>
+      <p class="fine">Units each mobilization = production units + start cards + spheres. Turn cards each round = 2 + oil fields.</p>
+    </details>`;
+  }
+
   function logPanel() {
     const g = G.g;
     const lines = g.log.slice(-60).reverse();
@@ -657,7 +690,7 @@ export function createGameView(root) {
         ${error ? `<div class="panel error">${esc(error)}</div>` : ''}
         ${cardPlay ? cardPlayPanel() : ''}
         ${mainPanel(g)}
-        ${handsPanel()}${G.info?.scores === false ? '' : scorePanel()}${G.info?.log === false ? '' : logPanel()}
+        ${handsPanel()}${G.info?.scores === false ? '' : trackerPanel() + scorePanel()}${G.info?.log === false ? '' : logPanel()}
         <div class="map-tools"><button class="link" data-act="new">Abandon this game and start a new one</button></div>`;
     } else side = G.draft ? draftPanel() : setupPanel();
 

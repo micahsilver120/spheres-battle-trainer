@@ -339,3 +339,25 @@ main:has(#view-game:not([hidden])) { max-width: none; padding: 8px 8px 0; }
 .die-off { opacity: .3; text-decoration: line-through; }
 .evt { display: inline-block; font-size: 11px; font-weight: 700; background: #c77dff; color: #111; border-radius: 4px; padding: 1px 4px; margin: 0 2px; }
 .infoset { margin: 8px 0; } .infoset summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+/* ----- production tracker (like the printed one) ----- */
+.tracker summary { cursor: pointer; font-weight: 700; }
+.tk-prod { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; margin-top: 8px; }
+.tk-cell { position: relative; aspect-ratio: 1; background: linear-gradient(#1a1b24, #3d3f78); border-radius: 3px; min-width: 0; }
+.tk-n { position: absolute; top: 2px; left: 3px; font-size: 13px; color: #fff; }
+.tk-u { position: absolute; right: 0; bottom: 0; background: #f26a22; color: #fff; font-weight: 800; font-size: 10px; padding: 0 3px; border-radius: 2px 0 2px 0; }
+.tk-label { overflow: hidden; background: #15161c; font-size: 8px; line-height: 1.1; padding: 2px; display: flex; flex-direction: column; color: #ddd; }
+.tk-label span:first-of-type { color: #f26a22; }
+.tk-m { position: absolute; left: 2px; right: 2px; top: 17px; display: flex; flex-wrap: wrap; gap: 1px; max-width: 62%; overflow: hidden; }
+.tk-m .fchip, .tk-sphgrid .fchip, .tk-oil .fchip { width: 7px; height: 7px; margin: 0; box-shadow: 0 0 0 1px #000; }
+.tk-title { margin: 10px 0 4px; font-weight: 800; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; padding: 3px 8px; border-radius: 4px; display: inline-block; color: #fff; }
+.tk-green { background: #2d5a2a; } .tk-blue { background: #3d84c6; }
+.tk-sphgrid { display: grid; grid-template-columns: 26px repeat(6, 1fr); gap: 2px; }
+.tk-sph { display: grid; place-items: center; border-radius: 50%; background: #8cc63f; color: #fff; font-weight: 900; width: 24px; height: 24px; align-self: center; }
+.tk-cap { position: relative; background: #8cc63f; color: #fff; font-size: 9px; font-weight: 800; border-radius: 3px; height: 30px; padding: 2px 3px; }
+.tk-cap .tk-m { top: auto; bottom: 2px; }
+.tk-oilrow { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
+.tk-oil { background: #111; border-radius: 8px 8px 4px 4px; color: #fff; text-align: center; font-size: 9px; padding: 4px 1px 3px; display: flex; flex-direction: column; align-items: center; gap: 1px; min-height: 52px; }
+.tk-oil b { color: #f26a22; font-size: 10px; }
+.tk-oil .tk-m { position: static; justify-content: center; max-width: none; }
+
+.game-side .seg { flex-wrap: wrap; }
