@@ -5,6 +5,12 @@ shapes = json.load(open('map_shapes.json'))
 seas = json.load(open('sea_links.json'))['sea']
 for s in seas:
     if s['id'] == 'coral': s.update(x=1010, y=468, r=25)
+# Connector A: the two North Pacific circles are the same space.
+east = next(s for s in seas if s['id'] == 'npac_e')
+west = next(s for s in seas if s['id'] == 'npac_w')
+west.update(id='npac', alt={'x': east['x'], 'y': east['y'], 'r': east['r']})
+seas = [s for s in seas if s['id'] != 'npac_e']
+from links_manual import REMOVE_LAND, STRAITS, SEA_SEA, WRAPS, COAST
 
 SPHERES = [
   ('can', 'Canada', 'Ottawa', '#86a9cc'),
@@ -66,7 +72,34 @@ for t in terrs:
     lines.append('  ' + js(t) + ',')
 lines += ['];', '', '// Sea zones (dashed circles). wrap: matching letter connector on the other edge.', 'export const SEAS = [']
 for s in seas:
-    lines.append('  ' + js({'id': s['id'], 'name': s['name'], 'x': s['x'], 'y': s['y'], 'r': s['r'], 'wrap': s['wrap']}) + ',')
+    o = {'id': s['id'], 'name': s['name'], 'x': s['x'], 'y': s['y'], 'r': s['r'], 'wrap': s['wrap']}
+    if 'alt' in s: o['alt'] = s['alt']
+    lines.append('  ' + js(o) + ',')
+ids = {t['id'] for t in terrs} | {s['id'] for s in seas}
+links = []
+rm = {tuple(sorted(p)) for p in REMOVE_LAND}
+for a, b in shapes['land_adj']:
+    if tuple(sorted((a, b))) not in rm: links.append((a, b, 'land'))
+have = {tuple(sorted(l[:2])) for l in links}
+for a, b in STRAITS:
+    if tuple(sorted((a, b))) not in have: links.append((a, b, 'strait'))
+    else: links = [(x, y, 'strait') if tuple(sorted((x, y))) == tuple(sorted((a, b))) else (x, y, t) for x, y, t in links]
+for pair in SEA_SEA.split():
+    a, b = pair.split('-'); links.append((a, b, 'sea'))
+for a, b, tag in WRAPS: links.append((a, b, 'wrap'))
+for sea_id, ts in COAST.items():
+    for t in ts.split(): links.append((sea_id, t, 'coast'))
+for a, b, _ in links: assert a in ids and b in ids, (a, b)
+assert len({tuple(sorted(l[:2])) for l in links}) == len(links), 'duplicate link'
+from collections import Counter
+print(Counter(t for *_, t in links))
+lines += ['];', '',
+  '// Adjacency. type: land = shared border; strait = orange dashed crossing; sea = white dashed',
+  '// between sea zones; coast = blue dashed sea zone to territory; wrap = B/C edge connectors.',
+  '// Read from a photo of the board: verify against the real board.',
+  'export const LINKS = [']
+for a, b, t in links:
+    lines.append(f'  [{js(a)}, {js(b)}, {js(t)}],')
 lines += ['];', '', '// Grey neutral land: cannot be entered.', f'export const NEUTRAL_PATH = {js(shapes["neutral"])};', '']
 open(out_path, 'w', encoding='utf-8').write('\n'.join(lines))
 print(len(terrs), 'territories', len(seas), 'seas')

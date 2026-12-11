@@ -2,26 +2,15 @@
 // attacker and a target, see the exact odds for that combat situation, and send the
 // fight to the battle simulator.
 import { createSolver } from '../combat.js';
-import { SPHERES, TERRITORIES, SEAS, NEUTRAL_PATH, BOARD_VIEWBOX as VB } from '../board-data.js';
+import { TERRITORIES, SEAS, LINKS, NEUTRAL_PATH, BOARD_VIEWBOX as VB } from '../board-data.js';
+import { SPACES as spaces, SPHERE_BY_ID as sphereById, adjacent, combatSituation } from '../board.js';
 import { FACTIONS } from '../factions.js';
 import { state, save, on, emit } from '../store.js';
 import { esc, pct, num1, clamp } from '../ui.js';
 
-const sphereById = Object.fromEntries(SPHERES.map((s) => [s.id, s]));
-const spaces = new Map();
-for (const t of TERRITORIES) spaces.set(t.id, { ...t, kind: 'land' });
-for (const s of SEAS) spaces.set(s.id, { ...s, kind: 'sea' });
 const MAX_UNITS = 99;
 const ZOOMS = [1, 1.5, 2, 3];
 const MAP_VERSION = 2;
-
-// Special dice the defender rolls, by combat situation (rulebook p.10).
-export function combatSituation(fromKind, toKind) {
-  if (fromKind === 'land' && toKind === 'land') return { name: 'Fortified', specialDice: 1 };
-  if (fromKind === 'land' && toKind === 'sea') return { name: 'Blockade', specialDice: 1 };
-  if (fromKind === 'sea' && toKind === 'sea') return { name: 'Naval combat', specialDice: 0 };
-  return { name: 'Storming the beach', specialDice: 2 };
-}
 
 export function createMapView(root) {
   if (!state.map || state.map.v !== MAP_VERSION) state.map = { v: MAP_VERSION, units: {}, owner: {}, zoom: 0 };
@@ -41,12 +30,43 @@ export function createMapView(root) {
   const eligible = (id) => (spaces.get(id).kind === 'land' ? units(id) - 1 : units(id));
 
   // ----- SVG ---------------------------------------------------------------
+  // Where can the selected attacker go? Adjacent spaces held by someone else.
+  const canTarget = (id) => attackFrom && id !== attackFrom && adjacent(attackFrom, id);
+
+  // Draw links between space centres. The North Pacific appears on both edges,
+  // so use whichever of its two circles is closer.
+  function pos(id, toward) {
+    const sp = spaces.get(id);
+    if (!sp.alt) return sp;
+    const d1 = (sp.x - toward.x) ** 2 + (sp.y - toward.y) ** 2;
+    const d2 = (sp.alt.x - toward.x) ** 2 + (sp.alt.y - toward.y) ** 2;
+    return d2 < d1 ? sp.alt : sp;
+  }
+  function edgeTrim(p, q, r) {
+    const dx = q.x - p.x; const dy = q.y - p.y; const L = Math.hypot(dx, dy) || 1;
+    return { x: p.x + (dx / L) * r, y: p.y + (dy / L) * r };
+  }
+  function linksSvg() {
+    let out = '';
+    for (const [a, b, type] of LINKS) {
+      if (type === 'land' || type === 'wrap') continue;
+      const B0 = spaces.get(b);
+      const A = pos(a, B0); const B = pos(b, A);
+      const p = edgeTrim(A, B, A.r || 0);
+      const q = edgeTrim(B, A, B.r || 0);
+      const hot = attackFrom && ((a === attackFrom && canTarget(b)) || (b === attackFrom && canTarget(a)));
+      out += `<line class="lk lk-${type}${hot ? ' hot' : ''}" x1="${p.x.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${q.x.toFixed(1)}" y2="${q.y.toFixed(1)}"/>`;
+    }
+    return out;
+  }
+
   function landSvg() {
     return TERRITORIES.map((t) => {
       const cls = ['land'];
       if (t.id === selected) cls.push('sel');
       if (t.id === attackFrom) cls.push('from');
       if (t.id === target) cls.push('target');
+      if (canTarget(t.id)) cls.push('reach');
       return `<path class="${cls.join(' ')}" data-id="${t.id}" d="${t.d}" fill="${sphereById[t.sphere].color}"/>`;
     }).join('');
   }
@@ -57,9 +77,11 @@ export function createMapView(root) {
       if (s.id === selected) cls.push('sel');
       if (s.id === attackFrom) cls.push('from');
       if (s.id === target) cls.push('target');
+      if (canTarget(s.id)) cls.push('reach');
+      const circles = [s, ...(s.alt ? [s.alt] : [])];
       return `<g class="${cls.join(' ')}" data-id="${s.id}">
-        <circle cx="${s.x}" cy="${s.y}" r="${s.r}" class="sea-ring"/>
-        ${s.wrap ? `<text class="wrap" x="${s.x}" y="${s.y - s.r - 3}">${s.wrap}</text>` : ''}
+        ${circles.map((c) => `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" class="sea-ring"/>
+        ${s.wrap ? `<text class="wrap" x="${c.x}" y="${c.y - c.r - 3}">${s.wrap}</text>` : ''}`).join('')}
       </g>`;
     }).join('');
   }
@@ -84,9 +106,11 @@ export function createMapView(root) {
       const n = units(s.id);
       if (!n) continue;
       const f = FACTIONS[m.owner[s.id]] || { color: '#ddd', text: '#111' };
-      out += `<g class="badge" transform="translate(${s.x},${s.y})">
-        <circle r="8.5" fill="${f.color}" stroke="#000" stroke-width="1"/>
-        <text y="3.3" fill="${f.text}">${n}</text></g>`;
+      for (const c of [s, ...(s.alt ? [s.alt] : [])]) {
+        out += `<g class="badge" transform="translate(${c.x},${c.y})">
+          <circle r="8.5" fill="${f.color}" stroke="#000" stroke-width="1"/>
+          <text y="3.3" fill="${f.text}">${n}</text></g>`;
+      }
     }
     return out;
   }
@@ -106,7 +130,11 @@ export function createMapView(root) {
     const to = spaces.get(target);
     const att = eligible(from.id);
     const def = units(to.id);
-    const sit = combatSituation(from.kind, to.kind);
+    const sit = combatSituation(from.id, to.id);
+    if (!adjacent(from.id, to.id)) {
+      return `<div class="panel"><div class="mp-title">${esc(from.name)} → ${esc(to.name)}</div>
+        <p>These spaces are not connected. Pick a highlighted space next to ${esc(from.name)}.</p>${cancelBtn()}</div>`;
+    }
     const head = `<div class="mp-title">${esc(from.name)} → ${esc(to.name)}</div>
       <p class="fine">${sit.name}: defender rolls ${sit.specialDice} special ${sit.specialDice === 1 ? 'die' : 'dice'}</p>`;
     const ownerA = m.owner[from.id];
@@ -137,12 +165,14 @@ export function createMapView(root) {
     if (attackFrom && target) return matchupPanel();
     if (attackFrom) {
       return `<div class="panel"><div class="mp-title">Attacking from ${esc(spaces.get(attackFrom).name)}</div>
-        <p>Tap the space to attack.</p>${cancelBtn()}</div>`;
+        <p>Tap a highlighted space to attack. Connections: shared borders, orange straits, and the dashed sea lanes.</p>${cancelBtn()}</div>`;
     }
     if (!selected) {
       return `<div class="panel"><p>Tap a territory or sea zone to set its units and owner, then attack from it.</p>
         <p class="fine">Number = regional production (or units, in a faction-coloured badge).
-        ⛽ oil field · ✦ point of interest · ★ capital. Grey land is neutral.</p></div>`;
+        ⛽ oil field · ✦ point of interest · ★ capital. Grey land is neutral and can't be entered.
+        Blue dotted lines join a sea zone to its coasts, white dashed lines join sea zones, orange lines are straits.
+        A, B and C on the edges are the same connection on both sides.</p></div>`;
     }
     const sp = spaces.get(selected);
     const n = units(sp.id);
@@ -190,7 +220,7 @@ export function createMapView(root) {
           <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
             <path d="M0,0L10,5L0,10z" fill="#fff"/></marker></defs>
           <rect x="${VB.x}" y="${VB.y}" width="${VB.w}" height="${VB.h}" class="ocean"/>
-          <g class="links"></g>
+          <g class="links">${linksSvg()}</g>
           <path class="neutral" d="${NEUTRAL_PATH}"/>
           <g class="lands">${landSvg()}</g>
           ${seaSvg()}
@@ -228,7 +258,7 @@ export function createMapView(root) {
     if (act === 'simulate') {
       const from = spaces.get(attackFrom);
       const to = spaces.get(target);
-      const sit = combatSituation(from.kind, to.kind);
+      const sit = combatSituation(from.id, to.id);
       emit('load-battle', {
         a: Math.min(40, eligible(from.id)),
         d: Math.min(40, units(to.id)),
