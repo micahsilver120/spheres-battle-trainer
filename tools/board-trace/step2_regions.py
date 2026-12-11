@@ -32,9 +32,11 @@ for i in range(1, n):
         land[cc == i] = 0
 inv = cv2.bitwise_not(land)
 n, cc, stats, _ = cv2.connectedComponentsWithStats(inv)
+WATER = [(630, 164), (615, 160), (692, 166), (688, 150)]  # Black Sea, Caspian Sea: inland water, keep as water
+water_cc = {cc[y, x] for x, y in WATER}
 for i in range(1, n):
     x, y, w, h, a = stats[i]
-    if a < 900 and x > 0 and y > 0:
+    if a < 900 and x > 0 and y > 0 and i not in water_cc:
         land[cc == i] = 255  # holes from white digits
 landb = land > 0
 
@@ -102,11 +104,12 @@ force('can', 176, 18, 440, 60, only=['usa'])   # 49th parallel: north of it is C
 force('sea', 845, 318, 905, 385, only=['ind'])  # Sumatra
 force('jpn', 966, 115, 1030, 265, only=['ind', 'chn'])  # Japanese islands
 # --- fill dark notches (capital name boxes) inside a single sphere -----------
+inland_water = np.isin(cc, list(water_cc)) if water_cc else np.zeros_like(landb)
 for win, thr in ((15, 0.62), (15, 0.62), (31, 0.5), (31, 0.5)):
     holes = (sphere < 0) & (board > 0)
     for k, g in enumerate(gnames):
         frac = cv2.blur((sphere == k).astype(np.float32), (win, win))
-        fillme = holes & (frac > thr) & (L < 90)
+        fillme = holes & (frac > thr) & (L < 90) & ~inland_water
         sphere[fillme] = k
         landb |= fillme
 np.save('sphere.npy', sphere); json.dump(gnames, open('gnames.json', 'w'))

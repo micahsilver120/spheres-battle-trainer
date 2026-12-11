@@ -19,6 +19,7 @@ Work goes top to bottom. Each item is committed on its own.
 - [x] Smoother borders on both boards (Congo and other complex borders)
 - [x] Updated board (from the PDF): 79 territories, 20 spheres, 25 sea zones, links
 - [x] Board choice: original by default, updated as an option (Map tab now; game setup next)
+- [x] Original board: Black Sea and Caspian Sea are open water; Ukraine–Turkey only by strait
 - [ ] Your review of both boards (names, values, oil, compass, capitals, links) and my fixes
 
 ## Playable game in the app
@@ -66,8 +67,26 @@ Card counts read from the sheets:
 
 ## Balance testing
 
+### Questions to answer
+
+1. **Start locations.** Are some starting capitals better than others? Which factors decide it:
+   neighbours, sea access, oil and compass spaces nearby, how easy the home sphere is to finish,
+   distance from other capitals, player count?
+2. **Dominant strategies.** What keeps showing up in winning games (early sphere grabs, turtling,
+   naval play, capital hunting, oil rush, holding cards)? Is any one strategy too strong?
+3. **Special card ratings.** Give each card two scores:
+   - *Power:* how much it swings the game when played well (win-rate change, units or territory gained)
+   - *Situational:* how often it is a good play when held (share of turns with a worthwhile use)
+4. **Attacking.** When is attacking worth it? Attacking should be hard, but it should pay off often
+   enough that players want to do it. Measure the cost of attacks (units lost, odds) against the
+   gains (production, spheres, capitals, cards) and whether games stall when nobody attacks.
+
+### Tools
+
 - [ ] Command-line runner: thousands of AI games with no browser (`node tools/simulate.js`)
 - [ ] Reports: win rate by start location, sphere, faction count and board
 - [ ] Reports: how often each sphere is taken, average game length, card impact
+- [ ] Reports: strategy profile of winners (attacks per turn, sea moves, sphere timing, cards held)
+- [ ] Reports: card power and situational scores, attack cost vs reward by situation
 - [ ] Compare the original and updated boards
 - [ ] Try rule changes (production table, turn deck, special dice) and compare results
