@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   newGame, applyAction, legalActions, activeFaction, autoBattle, cloneState, unitsOn, ownerOf,
-  finalStandings, nextRandom, startCardsOf,
+  finalStandings, nextRandom, startCardsOf, newTurn, canAct, cardOptions, defaultParams,
 } from '../js/engine/index.js';
 import { getBoard } from '../js/board.js';
 
@@ -16,7 +16,7 @@ function position(spaces, { f = 0, players = [0, 1], seed = 1 } = {}) {
   g.cardHolder = {};
   for (const [id, owner] of spaces) if (SPACES.get(id).capital) g.cardHolder[id] = owner;
   g.deck = [];
-  g.turn = { faction: f, bonusFrom: null };
+  g.turn = newTurn(f);
   return g;
 }
 
@@ -28,6 +28,9 @@ test('move: into an empty or own connected space, keeping 1 on a territory', () 
   applyAction(g, { type: 'move', from: 'fra', to: 'ibe', units: 3 });
   assert.equal(unitsOn(g, 'fra'), 1);
   assert.equal(ownerOf(g, 'ibe'), 0);
+  // The action is spent; cards may still be played before ending the turn.
+  assert.deepEqual(legalActions(g), [{ type: 'endTurn' }]);
+  applyAction(g, { type: 'endTurn' });
   assert.equal(g.turn, null);
 });
 
@@ -35,7 +38,7 @@ test('moving onto a point of interest draws a special card; a capital takes its 
   const g = position([['fra', 0, 3]]);
   assert.ok(SPACES.get('ibe').poi);
   applyAction(g, { type: 'move', from: 'fra', to: 'ibe', units: 1 });
-  assert.equal(g.factions[0].specialCards, 1);
+  assert.equal(g.cards.hands[0].length, 1);
   const h = position([['fra', 0, 3]]);
   applyAction(h, { type: 'move', from: 'fra', to: 'ger', units: 1 });
   assert.deepEqual(startCardsOf(h, 0), ['ger']);
@@ -48,18 +51,19 @@ test('sea zones can be emptied; sea to sea move gives a bonus action that must e
   assert.equal(ownerOf(g, 'natl'), null);
   assert.equal(g.turn.bonusFrom, 'biscay');
   const legal = legalActions(g);
-  assert.ok(legal.every((a) => a.type === 'pass' || (a.from === 'biscay' && SPACES.get(a.to).kind === 'sea')));
+  assert.ok(legal.every((a) => a.type === 'endTurn' || (a.from === 'biscay' && SPACES.get(a.to).kind === 'sea')));
   assert.throws(() => applyAction(cloneState(g), { type: 'attack', from: 'biscay', to: 'gbr' }), /sea zone/);
   applyAction(g, { type: 'attack', from: 'biscay', to: 'north' });
   assert.equal(g.battle.specialDice, 0);
   autoBattle(g);
-  assert.equal(g.turn, null);
+  assert.equal(canAct(g.turn), false);
 });
 
 test('a land to sea move gives no bonus', () => {
   const g = position([['gbr', 0, 3]]);
   applyAction(g, { type: 'move', from: 'gbr', to: 'north', units: 2 });
-  assert.equal(g.turn, null);
+  assert.equal(g.turn.bonusFrom, null);
+  assert.equal(canAct(g.turn), false);
 });
 
 test('battle: special dice follow the situation; the winner moves in within limits', () => {
@@ -83,11 +87,11 @@ test('battle: attacking from a territory leaves 1 home; the attacker may stop', 
   applyAction(g, { type: 'attack', from: 'fra', to: 'ger' });
   assert.equal(g.battle.att, 5);
   applyAction(g, { type: 'round', attDice: 2 });
-  assert.equal(g.battle.last.attDice, 2);
+  assert.equal(g.battle.last.k, 2);
   applyAction(g, { type: 'stop' });
   assert.equal(g.phase, 'actions');
   assert.ok(unitsOn(g, 'fra') >= 1 && unitsOn(g, 'ger') >= 1);
-  assert.equal(g.turn, null);
+  assert.equal(canAct(g.turn), false);
 });
 
 test('both sides wiped: a territory gets local resistance, a sea zone is left empty', () => {
@@ -123,7 +127,7 @@ test('annex: same player, more units than are there, no card drawn', () => {
   applyAction(g, { type: 'annex', from: 'fra', to: 'ibe', units: 3 });
   assert.equal(ownerOf(g, 'ibe'), 0);
   assert.equal(unitsOn(g, 'ibe'), 3);
-  assert.equal(g.factions[0].specialCards, 0);
+  assert.equal(g.cards.hands[0].length, 0);
 });
 
 test('scoring: spheres, then capitals; a tie between one player\'s factions is that player\'s win', () => {
@@ -139,7 +143,7 @@ test('scoring: spheres, then capitals; a tie between one player\'s factions is t
 });
 
 // Random legal play from start to finish, checking invariants after every action.
-function randomGame(seed, players, board) {
+function randomGame(seed, players, board, { cards = true, played = new Set() } = {}) {
   const g = newGame({ players, seed, board });
   const B = getBoard(g.board);
   const pick = (n) => Math.floor(nextRandom(g) * n);
@@ -148,24 +152,37 @@ function randomGame(seed, players, board) {
     if (++steps > 20000) throw new Error('game did not finish');
     const legal = legalActions(g); // may finish the round, or the game, when the deck runs out
     if (!legal.length) break;
+    // Now and then a random player plays a random card it may play, with valid targets.
+    if (cards && pick(4) === 0) {
+      const player = pick(g.players);
+      const opts = cardOptions(g, player);
+      if (opts.length) {
+        const o = opts[pick(opts.length)];
+        const params = defaultParams(g, player, o.card.id, o.faction, pick);
+        if (params) { applyAction(g, { type: 'card', player, card: o.card.id, faction: o.faction, ...params }); played.add(o.kind); continue; }
+      }
+    }
     const a = legal[pick(legal.length)];
     const act = { ...a };
     if ('min' in a) act.units = a.min + pick(a.max - a.min + 1);
-    if (a.type === 'round') act.attDice = 1 + pick(a.maxAttDice);
+    if (a.type === 'roll') act.attDice = 1 + pick(a.maxAttDice);
     applyAction(g, act);
     for (const [id, s] of Object.entries(g.spaces)) {
       assert.ok(s.units >= 1, `${id} has ${s.units}`);
       assert.ok(s.owner >= 0 && s.owner < players.length);
     }
-    if (g.battle) assert.ok(B.adjacent(g.battle.from, g.battle.to));
+    if (g.battle) assert.ok(B.adjacent(g.battle.from, g.battle.to) || g.battle.oneRound);
+    const held = Object.values(g.cards.hands).flat().length + g.stack.length + g.cards.table.length;
+    assert.equal(held + g.cards.deck.length + g.cards.discard.length, 72, 'every special card is somewhere');
   }
   return g;
 }
 
 test('random games run to the end without breaking any rule', () => {
+  const played = new Set();
   for (let seed = 1; seed <= 25; seed++) {
     const players = seed % 2 ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 0, 1];
-    const g = randomGame(seed, players, seed % 3 ? 'original' : 'updated');
+    const g = randomGame(seed, players, seed % 3 ? 'original' : 'updated', { played });
     assert.equal(g.phase, 'over');
     assert.equal(g.round, g.rounds);
     assert.ok(g.winner && g.winner.standings.length === players.length);

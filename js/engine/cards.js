@@ -9,7 +9,7 @@ import { getBoard } from '../board.js';
 import { shuffle } from './rng.js';
 import {
   log, ownerOf, unitsOn, spacesOf, territoriesOf, capitalsOf, oilOf, FACTION_NAMES, playerOf,
-  takeFromHand, cardName, mobilizationCount,
+  takeFromHand, cardName, mobilizationCount, drawCard,
 } from './game.js';
 import {
   takeControl, removeUnits, rollSpecial, isBlocked, winBattle, finishBattle, endTurn, roundResult, movable,
@@ -256,6 +256,29 @@ const EFFECTS = {
       const [c] = pile.splice(i, 1);
       state.cards.hands[player].push(c);
       log(state, `  takes ${cardName(c)} from the discard pile`);
+    },
+  },
+  diplomacy: {
+    check(state) { if (!state.cards.deck.length && !state.cards.discard.length) throw new Error('no special cards left to draw'); },
+    // params.keep: 2 card ids to keep; params.give: { player: cardId } for each other player.
+    // The drawn cards are the top (players + 1) of the deck, shown to everyone.
+    apply(state, { player, params }) {
+      const n = state.players + 1;
+      const drawn = [];
+      for (let i = 0; i < n; i++) { const c = drawCard(state, player); if (c) drawn.push(takeFromHand(state, player, c.id)); }
+      const keep = (params.keep || []).map((id) => drawn.find((c) => c.id === id)).filter(Boolean);
+      for (const c of drawn) if (keep.length < 2 && !keep.includes(c)) keep.push(c);
+      let rest = drawn.filter((c) => !keep.includes(c));
+      state.cards.hands[player].push(...keep);
+      for (let p = 0; p < state.players; p++) {
+        if (p === player || !rest.length) continue;
+        const want = params.give?.[p];
+        const c = rest.find((x) => x.id === want) || rest[0];
+        rest = rest.filter((x) => x !== c);
+        state.cards.hands[p].push(c);
+      }
+      state.cards.hands[player].push(...rest);
+      log(state, `  draws ${drawn.map(cardName).join(', ')}; keeps ${keep.map(cardName).join(' and ')}`);
     },
   },
   draft: { apply(state) { state.mobilize.remaining += 2; } },
@@ -597,3 +620,65 @@ export function discardOptions(state, player) {
 }
 
 export { territoriesOf, spacesOf, movable };
+
+// ----- target suggestions ----------------------------------------------------------
+/**
+ * A valid set of parameters for playing a card now, or null if it has no legal target.
+ * `choose(n)` picks an index below n (default: the first). Used by tests, AIs and as UI defaults.
+ */
+export function defaultParams(state, player, cardId, faction, choose = () => 0) {
+  const card = state.cards.hands[player]?.find((c) => c.id === cardId);
+  if (!card) return null;
+  const B = board(state);
+  const one = (list) => (list.length ? list[choose(list.length)] : undefined);
+  const mineLand = territoriesOf(state, faction);
+  const emptySeaNextToMine = B.seas.map((s) => s.id).filter((z) => ownerOf(state, z) === null && !isBlocked(state, z) && nextToMine(state, faction, z));
+  const others = state.factions.map((x) => x.id);
+  let params;
+  switch (card.kind) {
+    case 'charismaticLeader': params = { to: one(mineLand) }; break;
+    case 'conversion': {
+      const ok = (id, v) => isLand(state, id) && ownerOf(state, id) === null && !isBlocked(state, id) && B.SPACES.get(id).value <= v;
+      const first = one(B.territories.map((t) => t.id).filter((id) => ok(id, 2) && nextToMine(state, faction, id)));
+      if (!first) return null;
+      const second = one(B.territories.map((t) => t.id).filter((id) => id !== first && ok(id, 1) && (nextToMine(state, faction, id) || B.adjacent(first, id))));
+      params = { first, second };
+      break;
+    }
+    case 'paradrop': {
+      const pairs = mineLand.flatMap((base) => paradropTargets(state, base).map((target) => ({ base, target })));
+      params = one(pairs);
+      break;
+    }
+    case 'research': params = { pick: one(state.cards.deck.slice(0, 3))?.id }; break;
+    case 'resupply': params = { to: one(spacesOf(state, faction).filter((z) => isSea(state, z))) }; break;
+    case 'surface': params = { to: one(B.seas.map((s) => s.id).filter((z) => ownerOf(state, z) === null && !isBlocked(state, z))) }; break;
+    case 'rocketFire': params = { target: one(B.territories.map((t) => t.id).filter((id) => unitsOn(state, id) === 1 && ownerOf(state, id) !== faction && nextToMine(state, faction, id))) }; break;
+    case 'nuclearMissile': {
+      const rest = state.cards.hands[player].filter((c) => c.id !== cardId);
+      if (rest.length < 3) return null;
+      const targets = [...new Set(mineLand.flatMap((id) => B.neighbors(id)))].filter((id) => ownerOf(state, id) !== faction && unitsOn(state, id) > 0);
+      params = { target: one(targets), discards: rest.slice(0, 3).map((c) => c.id) };
+      break;
+    }
+    case 'icbm': params = { target: one(B.CAPITALS.filter((id) => unitsOn(state, id) > 0 && ownerOf(state, id) !== faction)) }; break;
+    case 'revolution': params = { pick: one(state.cards.discard)?.id }; break;
+    case 'diplomacy': params = {}; break;
+    case 'maritimePower': {
+      const z = one(emptySeaNextToMine);
+      params = z ? { to: [z] } : {};
+      break;
+    }
+    case 'conspiracy': params = { target: one(others), count: 3, place: one(['top', 'bottom']) }; break;
+    case 'ceaseFire': params = { target: one(mineLand) }; break;
+    case 'armsRace': params = { target: one(state.mobilize?.order || []), position: one(['first', 'last']) }; break;
+    case 'drone': params = { n: 1 + choose(Math.min(5, state.battle?.att || 1)) }; break;
+    case 'antiAir': case 'subStrike': params = { n: 1 + choose(2) }; break;
+    default: params = {};
+  }
+  if (!params || Object.values(params).some((v) => v === undefined)) return null;
+  try {
+    EFFECTS[card.kind].check?.(state, { player, faction, kind: card.kind, card: cardId, params });
+  } catch { return null; }
+  return params;
+}
