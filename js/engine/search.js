@@ -120,6 +120,8 @@ function turnCandidates(state, rule) {
   const own = legal.filter((x) => x.type === 'move' && ownerOf(state, x.to) === f && x.max >= 2)
     .sort((x, y) => y.max - x.max).slice(0, 2);
   for (const a of own) out.push({ type: 'move', from: a.from, to: a.to, units: a.max });
+  // Annexes: pooling a sphere into one faction is how a player's factions help each other.
+  for (const a of legal.filter((x) => x.type === 'annex').slice(0, 3)) out.push({ type: 'annex', from: a.from, to: a.to, units: a.min });
   if (legal.some((x) => x.type === 'pass') && t.used < t.actions) out.push({ type: 'pass' });
   out.push({ type: 'endTurn' });
   return out;

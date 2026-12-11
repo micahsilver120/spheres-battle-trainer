@@ -19,6 +19,25 @@ const solver = (specialDice) => {
   return solvers.get(specialDice);
 };
 
+// Teamwork: a player wins with their best faction, so their factions pool each sphere into
+// one of them (the "holder": the teammate owning most of it) by annexing. Off only for tests.
+let teamwork = true;
+const teammate = (state, f, g) => g !== null && g !== f && playerOf(state, g) === playerOf(state, f);
+
+/** The faction of f's player that should end up holding this sphere: the one owning most of it. */
+export function sphereHolder(state, f, sphere) {
+  const B = getBoard(state.board);
+  const members = B.SPHERE_TERRITORIES[sphere];
+  let best = f;
+  let bestN = -1;
+  for (const x of state.factions) {
+    if (x.player !== playerOf(state, f)) continue;
+    const n = members.filter((m) => ownerOf(state, m) === x.id).length;
+    if (n > bestN || (n === bestN && x.id === f)) { best = x.id; bestN = n; }
+  }
+  return best;
+}
+
 /** How much faction f wants space id (production, capitals, oil, cards, sphere completion). */
 export function spaceValue(state, f, id) {
   const B = getBoard(state.board);
@@ -27,8 +46,10 @@ export function spaceValue(state, f, id) {
   let v = sp.value + (sp.capital ? 3 : 0) + (sp.oil ? 2 : 0) + (sp.poi ? 1 : 0);
   const members = B.SPHERE_TERRITORIES[sp.sphere];
   const mine = members.filter((m) => m !== id && ownerOf(state, m) === f).length;
+  const team = teamwork ? members.filter((m) => m !== id && teammate(state, f, ownerOf(state, m))).length : 0;
   if (mine === members.length - 1) v += 10; // completes a sphere
-  else v += (6 * mine) / members.length;
+  else if (team && mine + team === members.length - 1) v += 6; // completes it for the team (annex the rest)
+  else v += (6 * (mine + 0.6 * team)) / members.length;
   const owner = ownerOf(state, id);
   if (owner !== null && owner !== f && members.every((m) => ownerOf(state, m) === owner)) v += 5; // breaks one
   return v;
@@ -50,7 +71,19 @@ export function placementScore(state, f, id) {
     if (o === null) s += spaceValue(state, f, n) * 0.6;
     else if (isOpponent(state, f, o)) s += spaceValue(state, f, n) * 0.5 + unitsOn(state, n) * 0.4;
   }
-  return s + threat(state, f, id) * 0.3;
+  s += threat(state, f, id) * 0.3;
+  if (teamwork) {
+    const sphere = B.SPACES.get(id).sphere;
+    // Don't build up a territory that a teammate should take over.
+    if (sphere && sphereHolder(state, f, sphere) !== f) s -= 4;
+    // Units next to a teammate's territory in a sphere f holds let f annex it.
+    for (const n of B.neighbors(id)) {
+      const o = ownerOf(state, n);
+      const sp = B.SPACES.get(n);
+      if (teammate(state, f, o) && sp.sphere && sphereHolder(state, f, sp.sphere) === f) s += 3 + unitsOn(state, n);
+    }
+  }
+  return s;
 }
 
 // Play a card if a quick look ahead says it helps (or the card is always useful).
@@ -185,7 +218,13 @@ function turnAction(state, isAI, opts) {
       if (icbm && !bestAttack) return icbm;
     }
   }
+  // Completing a sphere by annexing a teammate's territory comes first.
+  const pool = teamwork ? bestAnnex(state, f, legal) : null;
+  if (pool && pool.completes) return pool.a;
   if (bestAttack) return { type: 'attack', from: bestAttack.a.from, to: bestAttack.a.to };
+  // Make way for a teammate: empty (down to 1) a territory in a sphere the teammate holds.
+  const handOff = teamwork ? handOffMove(state, f, legal) : null;
+  if (handOff) return handOff;
   // Expand into the most valuable empty space.
   let bestMove = null;
   for (const a of legal.filter((x) => x.type === 'move' && ownerOf(state, x.to) === null)) {
@@ -198,13 +237,45 @@ function turnAction(state, isAI, opts) {
     const units = sea ? a.max : Math.max(1, Math.min(a.max, Math.ceil(a.max / 3)));
     return { type: 'move', from: a.from, to: a.to, units };
   }
-  // Annex a weak faction of the same player if that helps.
-  const annex = legal.find((x) => x.type === 'annex');
-  if (annex && spaceValue(state, f, annex.to) >= 6) return { type: 'annex', from: annex.from, to: annex.to, units: annex.min };
+  // Annex from a teammate when that pools a sphere into the faction holding most of it.
+  const annex = bestAnnex(state, f, legal);
+  if (annex && annex.score >= 6) return annex.a;
   // Bring idle units forward.
   const fwd = forwardMove(state, f, legal);
   if (fwd) return fwd;
   return t.used < t.actions ? { type: 'pass' } : { type: 'endTurn' };
+}
+
+// Units f keeps on a territory its teammate should take over make the annex costly:
+// move them out to one of f's own spaces, leaving the 1 that must stay.
+function handOffMove(state, f, legal) {
+  const B = getBoard(state.board);
+  for (const a of legal.filter((x) => x.type === 'move' && ownerOf(state, x.to) === f)) {
+    const sphere = B.SPACES.get(a.from).sphere;
+    if (!sphere || sphereHolder(state, f, sphere) === f) continue;
+    const toSphere = B.SPACES.get(a.to).sphere;
+    if (toSphere === sphere) continue;
+    const holder = sphereHolder(state, f, sphere);
+    if (!B.neighbors(a.from).some((n) => ownerOf(state, n) === holder)) continue; // nobody to hand it to yet
+    if (a.max >= 2) return { type: 'move', from: a.from, to: a.to, units: a.max };
+  }
+  return null;
+}
+
+// The most useful annex: into a sphere f holds, best if it completes it.
+function bestAnnex(state, f, legal) {
+  const B = getBoard(state.board);
+  let best = null;
+  for (const a of legal.filter((x) => x.type === 'annex')) {
+    const sphere = B.SPACES.get(a.to).sphere;
+    if (!sphere) continue; // sea zones: nothing to pool
+    if (teamwork && sphereHolder(state, f, sphere) !== f) continue; // the sphere is pooling elsewhere
+    const members = B.SPHERE_TERRITORIES[sphere];
+    const completes = members.every((m) => m === a.to || ownerOf(state, m) === f);
+    const score = spaceValue(state, f, a.to) + (completes ? 10 : 0);
+    if (!best || score > best.score) best = { a: { type: 'annex', from: a.from, to: a.to, units: a.min }, score, completes };
+  }
+  return best;
 }
 
 // What lies beyond a sea zone: the best empty land next to it.
@@ -235,6 +306,7 @@ function forwardMove(state, f, legal) {
 }
 
 export function aiAction(state, isAI, opts = {}) {
+  teamwork = opts.teamwork ?? true;
   if (state.stack.length) return stackResponse(state, isAI);
   if (state.phase === 'over') return null;
   if (state.phase === 'battle') return battleAction(state, isAI);
