@@ -1,14 +1,9 @@
 // Draws a board as one SVG string. Shared by the Map sandbox and the Game tab.
 import { FACTIONS } from '../factions.js';
 import { SYMBOL_DEFS, territoryLabel, unitBadge } from './map-symbols.js';
+import { LINK_BENDS } from '../boards/link-bends.js';
 
-// Control points for lanes that would otherwise run under land, by board.
-const LINK_BENDS = {
-  // North Pacific (A, right edge) to Philippine Sea: run east of Japan, not under Tokyo.
-  original: { 'npac|phil': { x: 1062, y: 238 } },
-  updated: { 'npac|phil': { x: 1990, y: 560 } },
-};
-
+// Control points that curve lines round land, by board (tools/check-links.mjs makes them).
 /**
  * @param {object} B        board from getBoard()
  * @param {object} o
@@ -56,6 +51,22 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
     const A = pos(a, B.SPACES.get(b)); const Q = pos(b, A);
     const cls = `lk lk-${type}${hotLink(a, b) ? ' hot' : ''}`;
     const bend = bends[`${a}|${b}`] || bends[`${b}|${a}`];
+    if (bend?.via) {
+      // Routed through open water in straight legs (the Suez link, for one).
+      const pts = [A, ...bend.via, Q];
+      const p = edgeTrim(A, pts[1], A.r || 0);
+      const q = edgeTrim(Q, pts[pts.length - 2], Q.r || 0);
+      links += `<polyline class="${cls}" points="${[p, ...bend.via, q].map((v) => `${v.x.toFixed(1)},${v.y.toFixed(1)}`).join(' ')}" stroke-linejoin="round"/>`;
+      continue;
+    }
+    if (bend?.end) {
+      // A coast line that ends at the shore instead of the territory's label.
+      const shore = { x: bend.x, y: bend.y };
+      const sea = bend.end === a ? Q : A;
+      const p = edgeTrim(sea, shore, sea.r || 0);
+      links += `<line class="${cls}" x1="${p.x.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${shore.x}" y2="${shore.y}"/>`;
+      continue;
+    }
     if (bend) {
       const p = edgeTrim(A, bend, A.r || 0);
       const q = edgeTrim(Q, bend, Q.r || 0);
