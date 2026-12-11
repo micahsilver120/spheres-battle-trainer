@@ -39,6 +39,32 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
     links += `<line class="lk lk-${type}${hotLink(a, b) ? ' hot' : ''}" x1="${p.x.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${q.x.toFixed(1)}" y2="${q.y.toFixed(1)}"/>`;
   }
 
+  // Edge connectors. A is one sea zone drawn at both edges; B and C are sea lanes that leave
+  // one edge and come back in at the other, joining two different zones.
+  const vbx = B.viewBox;
+  let wrapLines = '';
+  let wrapTabs = '';
+  const partner = {};
+  for (const [a, b, type] of B.links) if (type === 'wrap') { partner[a] = b; partner[b] = a; }
+  for (const s of B.seas) {
+    if (!s.wrap) continue;
+    const same = Boolean(s.alt);
+    for (const c of [s, ...(s.alt ? [s.alt] : [])]) {
+      const left = c.x < vbx.x + vbx.w / 2;
+      const ex = left ? vbx.x : vbx.x + vbx.w;
+      const sx = c.x + (left ? -c.r : c.r);
+      const hot = same ? false : hotLink(s.id, partner[s.id]);
+      wrapLines += `<line class="lk lk-wrap${same ? ' same' : ''}${hot ? ' hot' : ''}" x1="${sx.toFixed(1)}" y1="${c.y}" x2="${ex}" y2="${c.y}"/>`;
+      const R = 15 * k;
+      const dir = left ? -1 : 1;
+      const tip = same ? '' : `<path d="M${(dir * R * 0.15).toFixed(1)},${(-R * 0.55).toFixed(1)} l${(dir * R * 0.5).toFixed(1)},${(R * 0.55).toFixed(1)} l${(-dir * R * 0.5).toFixed(1)},${(R * 0.55).toFixed(1)}" class="wt-arrow"/>`;
+      wrapTabs += `<g class="wrap-tab${same ? ' same' : ''}" transform="translate(${ex},${c.y})">
+        <path d="M0,${-R} A${R},${R} 0 0 ${left ? 1 : 0} 0,${R} Z"/>
+        <text x="${(-dir * R * 0.45).toFixed(1)}" y="${(R * 0.36).toFixed(1)}" style="font-size:${(R * 1.0).toFixed(1)}px">${s.wrap}</text>${tip}
+      </g>`;
+    }
+  }
+
   const lands = B.territories.map((t) => {
     const cls = ['land', ...classes(t.id)];
     return `<path class="${cls.join(' ')}" data-id="${t.id}" d="${t.d}" fill="${B.SPHERE_BY_ID[t.sphere].color}"/>`;
@@ -89,12 +115,13 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
     <defs>${SYMBOL_DEFS}<marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
       <path d="M0,0L10,5L0,10z" fill="#fff"/></marker></defs>
     <rect x="${vb.x}" y="${vb.y}" width="${vb.w}" height="${vb.h}" class="ocean"/>
-    <g class="links">${links}</g>
+    <g class="links">${links}${wrapLines}</g>
     <path class="neutral" d="${B.neutralPath}"/>
     <g class="lands">${lands}</g>
     <g class="tints">${tints}</g>
     ${seas}
     ${arrowSvg}
     <g class="labels">${labels}</g>
+    <g class="wrap-tabs">${wrapTabs}</g>
   </svg>`;
 }
