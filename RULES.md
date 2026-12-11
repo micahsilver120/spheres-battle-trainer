@@ -6,9 +6,10 @@ for now.
 
 ## Board
 
-- 75 territories in 18 spheres. Each sphere has one capital, and the 18 capitals are
-  the start locations.
-- 25 sea zones. The A connector on the left and right edges is a single sea zone
+- Two boards are supported. The **original board** (the default) has 75 territories in 18
+  spheres. The **updated board** being tested has 79 territories in 20 spheres. Each sphere has
+  one capital, and the capitals are the start locations.
+- Both boards have 25 sea zones. The A connector on the left and right edges is a single sea zone
   (North Pacific). B and C connect the zones they touch on the two edges.
 - Grey land is neutral and can never be entered.
 - Each territory shows its regional production. Some have an oil field, and some have a
@@ -34,7 +35,7 @@ for now.
 
 - Players run factions as follows: 2 players take 3–4 each, 3–4 players take 2 each, 5 or more take 1 each.
   There are 8 factions.
-- The 18 start-location cards are shuffled. For each faction, its player draws 2 cards, keeps 1 and
+- The start-location cards (one per capital) are shuffled. For each faction, its player draws 2 cards, keeps 1 and
   puts the other on the bottom.
 - Each faction starts with 3 units on its start capital.
 - Game length is 6 rounds with 5–7 factions and 5 rounds with 8 factions. The 4-faction variant also plays 6 rounds.
