@@ -17,6 +17,8 @@ const views = {
   table: $('#view-table'),
 };
 
+let gameView = null;
+
 function showTab(name) {
   if (!views[name]) name = 'battle';
   for (const [k, el] of Object.entries(views)) el.hidden = k !== name;
@@ -26,6 +28,7 @@ function showTab(name) {
   }
   if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
   window.scrollTo(0, 0);
+  if (name === 'game') gameView?.render(); // the AI picks up where it paused
 }
 
 document.querySelector('.tabs').addEventListener('click', (e) => {
@@ -62,7 +65,7 @@ syncSettings();
 // ----- views -----------------------------------------------------------------
 const battle = createBattleView(views.battle);
 createMapView(views.map);
-createGameView(views.game);
+gameView = createGameView(views.game);
 createHeatmapView(views.heat);
 createTableView(views.table);
 

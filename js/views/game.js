@@ -9,7 +9,7 @@ import {
   newGame, cloneState, activeFaction, legalActions, applyAction, movable, unitsOn, ownerOf,
   standings, summary, mobilizationCount, factionsPerPlayer, roundsFor, canAct, playerOf, handSize,
   factionName, playerName, cardOptions, cardFactions, cardFields, checkCard, discardOptions,
-  roundResult, CARD_TYPES,
+  roundResult, CARD_TYPES, aiAction, spaceValue,
 } from '../engine/index.js';
 import { boardSvg } from './board-svg.js';
 import { icon } from './map-symbols.js';
@@ -21,6 +21,7 @@ const GAME_VERSION = 2;
 const MAX_UNDO = 30;
 // Actions that reveal something random or hidden: they can't be undone.
 const NO_UNDO = new Set(['roll', 'round', 'card', 'resolveCard', 'desperate']);
+const AI_SPEEDS = [{ label: 'Slow', ms: 1100 }, { label: 'Normal', ms: 450 }, { label: 'Fast', ms: 60 }];
 const WHEN = {
   own: 'Your turn', place: 'When you place units', mobilize: 'Mobilization', mobStart: 'Start of mobilization',
   declare: 'Declaring an attack', defend: 'Attack on your territory', combat: 'Battle round',
@@ -121,14 +122,15 @@ export function createGameView(root) {
     const playerRows = Array.from({ length: s.players }, (_, p) => {
       const mine = Array.from({ length: n }, (_, f) => f).filter((f) => f % s.players === p);
       return `<div class="player-setup">
-        <input class="name-input" type="text" maxlength="16" placeholder="Player ${p + 1}" value="${esc(s.names[p] || '')}" data-act="setup-name" data-p="${p}" aria-label="Player ${p + 1} name">
+        <div class="row"><input class="name-input" type="text" maxlength="16" placeholder="${isAISetup(p) ? `AI ${p + 1}` : `Player ${p + 1}`}" value="${esc(s.names[p] || '')}" data-act="setup-name" data-p="${p}" aria-label="Player ${p + 1} name">
+          <div class="seg seg-small"><button role="radio" aria-checked="${!isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="human">Human</button><button role="radio" aria-checked="${isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="ai">AI</button></div></div>
         ${mine.map((f) => `<div class="chips" role="radiogroup" aria-label="Colour">${FACTIONS.map((c, i) => `<button class="chip${colors[f] === i ? ' on' : ''}" style="--c:${c.color}" title="${c.name}" data-act="setup-color" data-f="${f}" data-i="${i}" aria-label="${c.name}"></button>`).join('')}</div>`).join('')}
       </div>`;
     }).join('');
     return `
       <div class="panel">
-        <div class="mp-title">New hotseat game</div>
-        <p class="fine">Everyone plays on this device and passes it on when a turn card shows their colour.</p>
+        <div class="mp-title">New game</div>
+        <p class="fine">Make each player a person or the computer. People share this device and pass it on when a turn card shows their colour.</p>
         <div class="row"><span>Board</span>
           <select data-act="setup-board">${BOARD_LIST.map((b) => `<option value="${b.id}"${b.id === s.board ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
         <div class="row"><span>Players</span>
@@ -147,6 +149,11 @@ export function createGameView(root) {
       </div>`;
   }
 
+  function isAISetup(p) { return (G.setup.types || [])[p] === 'ai'; }
+  const isAI = (p) => (G.draft ? G.draft.types : G.types)?.[p] === 'ai';
+  const humans = () => ((G.draft ? G.draft.types : G.types) || []).map((t, p) => (t === 'ai' ? -1 : p)).filter((p) => p >= 0);
+  const soloHuman = () => (humans().length === 1 ? humans()[0] : null);
+
   function deal() {
     const s = G.setup;
     const n = setupFactions();
@@ -155,7 +162,8 @@ export function createGameView(root) {
     G.draft = {
       board: s.board,
       players: Array.from({ length: n }, (_, f) => f % s.players),
-      names: Array.from({ length: s.players }, (_, p) => (s.names[p] || '').trim() || `Player ${p + 1}`),
+      names: Array.from({ length: s.players }, (_, p) => (s.names[p] || '').trim() || (isAISetup(p) ? `AI ${p + 1}` : `Player ${p + 1}`)),
+      types: Array.from({ length: s.players }, (_, p) => (isAISetup(p) ? 'ai' : 'human')),
       pile: shuffled(getBoard(s.board).CAPITALS),
       picks: [],
       ready: true, // false while the device is being passed to the next player
@@ -171,7 +179,11 @@ export function createGameView(root) {
   function draftPanel() {
     const d = G.draft;
     const f = d.picks.length;
-    if (!d.ready) {
+    if (isAI(d.players[f])) {
+      return `<div class="panel"><div class="mp-title">Start locations</div><p>${draftLabel(f)} is choosing…</p>
+        ${d.picks.length ? `<p class="fine">${d.picks.length} of ${d.players.length} chosen (hidden until everyone has picked).</p>` : ''}</div>`;
+    }
+    if (!d.ready && humans().length >= 2) {
       return `<div class="panel"><div class="mp-title">Pass the device</div>
         <p>Hand it to <b>${esc(d.names[d.players[f]])}</b>, who picks a start location for ${draftLabel(f)}. Picks stay hidden until everyone has chosen.</p>
         <div class="actions"><button class="btn btn-primary" data-act="draft-ready">I'm ${esc(d.names[d.players[f]])}: show my cards</button>
@@ -208,6 +220,7 @@ export function createGameView(root) {
         players: d.players, starts: d.picks, board: d.board, seed: (Math.random() * 2 ** 32) >>> 0,
         factionNames: G.colors.map((i) => FACTIONS[i].name), playerNames: d.names,
       });
+      G.types = d.types || d.names.map(() => 'human');
       G.draft = null;
       undo = [];
       resetSelection();
@@ -246,7 +259,8 @@ export function createGameView(root) {
   function spaceClasses(id) {
     const g = G.g;
     if (!g) {
-      if (G.draft && G.draft.ready !== false && G.draft.pile.slice(0, 2).includes(id)) return ['reach'];
+      const d = G.draft;
+      if (d && !isAI(d.players[d.picks.length]) && (d.ready !== false || humans().length < 2) && d.pile.slice(0, 2).includes(id)) return ['reach'];
       return [];
     }
     const cls = [];
@@ -262,7 +276,7 @@ export function createGameView(root) {
       if (id === g.battle.to) cls.push('target');
       return cls;
     }
-    if (f === null) return cls;
+    if (f === null || isAI(playerOf(g, f))) return cls;
     if (g.phase === 'mobilize' || passPlace) {
       if (ownerOf(g, id) === f && B().SPACES.get(id).kind === 'land') cls.push('reach');
       return cls;
@@ -293,7 +307,7 @@ export function createGameView(root) {
       return;
     }
     const f = currentFaction(g);
-    if (f === null) return;
+    if (f === null || isAI(playerOf(g, f))) return;
     if (g.phase === 'mobilize') {
       if (ownerOf(g, id) !== f || B().SPACES.get(id).kind !== 'land') return;
       const n = Math.min(placeStep === 'all' ? Infinity : placeStep, g.mobilize.remaining);
@@ -361,7 +375,8 @@ export function createGameView(root) {
     return `<div class="panel"><div class="mp-title">Draw a turn card</div>
       <p>The turn deck is shuffled. The colour drawn takes the next turn.</p>
       <p class="deckline">${deckCounts(g)}</p>
-      <div class="actions"><button class="btn btn-primary" data-act="draw">Draw turn card</button></div></div>`;
+      <div class="actions"><button class="btn btn-primary" data-act="draw">Draw turn card</button></div>
+      ${humans().length < 2 ? '<p class="fine">Drawing automatically…</p>' : ''}</div>`;
   }
 
   function oddsBar(att, def, specialDice) {
@@ -477,6 +492,9 @@ export function createGameView(root) {
       b.specialForces.att && 'attacker Special Forces', b.specialForces.def && 'defender Special Forces'].filter(Boolean);
     const head = `<div class="mp-title">Battle for ${esc(dst.name)}</div>
       <p class="fine">${facName(g, b.attacker)} from ${esc(src.name)} vs ${facName(g, b.defender)} · ${b.situation}: ${specials} special · round ${b.rounds + (b.pending ? 1 : 0)}${extras.length ? ` · ${extras.join(', ')}` : ''}</p>`;
+    const attAI = isAI(playerOf(g, b.attacker));
+    const defHuman = !isAI(playerOf(g, b.defender));
+    if (b.won && attAI) return `<div class="panel">${head}${b.last ? diceView(b.last) : ''}<p><b>${esc(dst.name)} is taken.</b> Moving in…</p></div>`;
     if (b.won) {
       const a = legal()[0];
       amount = clamp(amount ?? a.max, a.min, a.max);
@@ -491,7 +509,15 @@ export function createGameView(root) {
         <div class="counts"><span><span class="dot att"></span>Attackers <b>${b.att}</b></span><span><span class="dot def"></span>Defenders <b>${def}</b></span></div>
         ${diceView(r)}
         <p class="fine">Both sides may now play battle cards (Sniper, Heavy Armor, Elite Unit, Combat Copter, Special Forces) or discard any card for an extra special die, from their hand below.</p>
-        <div class="actions"><button class="btn btn-primary" data-act="resolve">Apply losses</button></div></div>`;
+        ${attAI && !defHuman ? '<p class="fine">AI battle…</p>' : `<div class="actions"><button class="btn btn-primary" data-act="resolve">Apply losses</button></div>`}</div>`;
+    }
+    if (attAI) {
+      const waiting = defHuman && g.cards.hands[playerOf(g, b.defender)].length && b.rounds === 0 && humanWindow !== battleKey(g);
+      return `<div class="panel">${head}
+        <div class="counts"><span><span class="dot att"></span>Attackers <b>${b.att}</b></span><span><span class="dot def"></span>Defenders <b>${def}</b></span></div>
+        ${oddsBar(b.att, def, specials)}${b.last ? diceView(b.last) : ''}
+        ${waiting ? `<p>${facName(g, b.attacker)} attacks you. You may play Anti-Air, Sub Strike or another card from your hand below first.</p>
+          <div class="actions"><button class="btn btn-primary" data-act="let-roll">Continue: they roll</button></div>` : '<p class="fine">The AI is attacking…</p>'}</div>`;
     }
     const r = legal().find((x) => x.type === 'roll');
     const declare = b.rounds === 0
@@ -502,7 +528,7 @@ export function createGameView(root) {
       ${b.last ? diceView(b.last) : ''}
       ${declare}
       ${diceRow('Attacker dice', 'att', r.maxAttDice, attDice && Math.min(attDice, r.maxAttDice))}
-      ${diceRow('Defender dice', 'def', r.maxDefDice, defDice && Math.min(defDice, r.maxDefDice))}
+      ${defHuman ? diceRow('Defender dice', 'def', r.maxDefDice, defDice && Math.min(defDice, r.maxDefDice)) : ''}
       <div class="actions">
         <button class="btn btn-primary" data-act="roll">Roll</button>
         <button class="btn" data-act="roll-all">Roll to the end</button>
@@ -594,7 +620,10 @@ export function createGameView(root) {
 
   function handsPanel() {
     const g = G.g;
-    const buttons = Array.from({ length: g.players }, (_, p) => `<button class="btn btn-small${viewer === p ? ' on' : ''}" data-act="view-hand" data-p="${p}">${pName(g, p)}${G.info?.hands === false ? '' : ` · ${handSize(g, p)}`}</button>`).join('');
+    const count = (p) => (G.info?.hands === false ? '' : ` · ${handSize(g, p)}`);
+    const buttons = Array.from({ length: g.players }, (_, p) => (isAI(p)
+      ? `<span class="btn btn-small" aria-disabled="true">${pName(g, p)} (AI)${count(p)}</span>`
+      : `<button class="btn btn-small${viewer === p ? ' on' : ''}" data-act="view-hand" data-p="${p}">${pName(g, p)}${count(p)}</button>`)).join('');
     let body = '<p class="fine">Hands are secret: tap your name only when the others can\'t see the screen.</p>';
     if (viewer !== null) {
       const hand = g.cards.hands[viewer];
@@ -669,10 +698,17 @@ export function createGameView(root) {
     return `<details class="panel"><summary>Game log</summary><ul class="log">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`;
   }
 
+  function aiPanel(g, f) {
+    return `<div class="panel"><p>${facName(g, f)} (${pName(g, playerOf(g, f))}) is playing…</p>
+      <p class="fine">Watch the map and the game log. AI speed is set above the map.</p></div>`;
+  }
+
   function mainPanel(g) {
     if (g.stack.length) return stackPanel();
     if (g.phase === 'over') return overPanel();
     if (awaitingDraw(g)) return drawPanel();
+    const f = currentFaction(g);
+    if (g.phase !== 'battle' && f !== null && isAI(playerOf(g, f))) return aiPanel(g, f);
     return { actions: actionsPanel, battle: battlePanel, mobilize: mobilizePanel }[g.phase]();
   }
 
@@ -685,7 +721,8 @@ export function createGameView(root) {
       // Hide the open hand when the device passes to another player.
       const f = currentFaction(g);
       const ap = f === null ? null : playerOf(g, f);
-      if (ap !== lastActivePlayer) { if (lastActivePlayer !== null) viewer = null; lastActivePlayer = ap; }
+      if (soloHuman() !== null) viewer = soloHuman();
+      else if (ap !== lastActivePlayer) { if (lastActivePlayer !== null && !isAI(ap)) viewer = null; lastActivePlayer = ap; }
       side = `${header()}
         ${error ? `<div class="panel error">${esc(error)}</div>` : ''}
         ${cardPlay ? cardPlayPanel() : ''}
@@ -701,6 +738,7 @@ export function createGameView(root) {
         <div class="game-board">
           <div class="map-toolbar">
             ${g ? `<button class="btn btn-small" data-act="undo" ${undo.length ? '' : 'disabled'}>Undo</button>` : ''}
+            ${(G.types || G.draft?.types || []).includes('ai') ? `<span class="fine">AI speed</span><div class="seg seg-small">${AI_SPEEDS.map((x, i) => `<button role="radio" aria-checked="${i === (G.aiSpeed ?? 1)}" data-act="ai-speed" data-i="${i}">${x.label}</button>`).join('')}</div>` : ''}
             <span class="fine">Zoom</span>
             <div class="seg seg-small">${ZOOMS.map((z, i) => `<button role="radio" aria-checked="${i === (G.zoom || 0)}" data-act="zoom" data-z="${i}">${z}×</button>`).join('')}</div>
           </div>
@@ -721,6 +759,72 @@ export function createGameView(root) {
         </div>
         <aside class="game-side">${side}</aside>
       </div>`;
+    scheduleAI();
+  }
+
+  // ----- the computer's moves ---------------------------------------------------------
+  let aiTimer = null;
+  let humanWindow = null; // the battle a human defender has let go ahead
+  const battleKey = (g) => `${g.round}|${g.drawn}|${g.battle.from}|${g.battle.to}|${g.battle.startAtt}`;
+
+  function aiDraftPick(d) {
+    const b = B();
+    const score = (id) => { const sp = b.SPACES.get(id); return sp.value + (sp.oil ? 2 : 0) + (sp.poi ? 0.5 : 0) + b.neighbors(id).length * 0.2; };
+    const [x, y] = d.pile.slice(0, 2);
+    return score(x) >= score(y) ? x : y;
+  }
+
+  // The next thing the computer does, as a function, or null when a person is up.
+  function nextAutomatic() {
+    if (G.draft) {
+      const d = G.draft;
+      return isAI(d.players[d.picks.length]) ? () => pick(aiDraftPick(d)) : null;
+    }
+    const g = G.g;
+    if (!g || g.phase === 'over' || cardPlay) return null;
+    if (awaitingDraw(g)) {
+      if (!(G.types || []).includes('ai') || humans().length >= 2) return null;
+      return () => { activeFaction(g); undo = []; persist(); };
+    }
+    if (g.phase === 'battle' && !g.stack.length) {
+      const b = g.battle;
+      const defP = playerOf(g, b.defender);
+      if (isAI(playerOf(g, b.attacker)) && !isAI(defP) && g.cards.hands[defP].length) {
+        // Give the human defender a chance to play cards before the AI rolls or applies losses.
+        if (b.rounds === 0 && !b.pending && !b.won && humanWindow !== battleKey(g)) return null;
+        if (b.pending) {
+          const a = aiAction(g, isAI);
+          return a && a.type !== 'resolve' ? () => aiAct(a) : null;
+        }
+      }
+    }
+    const a = aiAction(g, isAI);
+    return a ? () => aiAct(a) : null;
+  }
+
+  function aiAct(action) {
+    const g = G.g;
+    if (act(action)) { undo = []; return; }
+    // Should not happen; keep the game moving and say why in the console.
+    console.warn('AI action refused:', action, error);
+    error = '';
+    for (const fallback of [{ type: 'resolveCard' }, { type: 'resolve' }, { type: 'endTurn' }, { type: 'pass' }, { type: 'stop' }]) {
+      if (act(fallback)) { undo = []; return; }
+    }
+    error = 'The AI got stuck; use Undo or play on for it.';
+    void g;
+  }
+
+  function scheduleAI() {
+    if (aiTimer) return;
+    const next = nextAutomatic();
+    if (!next) return;
+    aiTimer = setTimeout(() => {
+      aiTimer = null;
+      if (!root.isConnected || root.hidden) return; // resumes when the Game tab is shown again
+      next();
+      render();
+    }, AI_SPEEDS[G.aiSpeed ?? 1].ms);
   }
 
   // ----- events ------------------------------------------------------------------
@@ -758,6 +862,9 @@ export function createGameView(root) {
         break;
       }
       case 'setup-name': return;
+      case 'setup-type': { const t = G.setup.types || []; t[Number(el.dataset.p)] = el.dataset.v; G.setup.types = t; persist(); break; }
+      case 'ai-speed': G.aiSpeed = Number(el.dataset.i); persist(); break;
+      case 'let-roll': humanWindow = battleKey(g); break;
       case 'setup-info': G.setup.info = { ...infoDefaults(), ...(G.setup.info || {}), [el.dataset.k]: el.dataset.v === '1' }; persist(); break;
       case 'draft-ready': G.draft.ready = true; persist(); break;
       case 'deal': deal(); break;
@@ -765,7 +872,7 @@ export function createGameView(root) {
       case 'abandon': G.draft = null; persist(); break;
       case 'new':
         if (g && g.phase !== 'over' && !confirm('Abandon this game?')) return;
-        G.g = null; G.draft = null; G.colors = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
+        clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
         break;
       case 'undo':
         if (undo.length) { G.g = undo.pop(); resetSelection(); cardPlay = null; error = ''; persist(); }
