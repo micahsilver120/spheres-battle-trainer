@@ -9,7 +9,7 @@ import {
   newGame, cloneState, activeFaction, legalActions, applyAction, movable, unitsOn, ownerOf,
   standings, summary, mobilizationCount, factionsPerPlayer, roundsFor, canAct, playerOf, handSize,
   factionName, playerName, cardOptions, cardFactions, cardFields, checkCard, discardOptions,
-  roundResult, CARD_TYPES, aiAction, spaceValue,
+  roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction,
 } from '../engine/index.js';
 import { boardSvg } from './board-svg.js';
 import { icon } from './map-symbols.js';
@@ -21,6 +21,7 @@ const GAME_VERSION = 2;
 const MAX_UNDO = 30;
 // Actions that reveal something random or hidden: they can't be undone.
 const NO_UNDO = new Set(['roll', 'round', 'card', 'resolveCard', 'desperate']);
+const AI_LEVELS = [['rules', 'Rules'], ['low', 'Search: low'], ['medium', 'Search: medium'], ['high', 'Search: high']];
 const AI_SPEEDS = [{ label: 'Slow', ms: 1100 }, { label: 'Normal', ms: 450 }, { label: 'Fast', ms: 60 }];
 const WHEN = {
   own: 'Your turn', place: 'When you place units', mobilize: 'Mobilization', mobStart: 'Start of mobilization',
@@ -124,6 +125,7 @@ export function createGameView(root) {
       return `<div class="player-setup">
         <div class="row"><input class="name-input" type="text" maxlength="16" placeholder="${isAISetup(p) ? `AI ${p + 1}` : `Player ${p + 1}`}" value="${esc(s.names[p] || '')}" data-act="setup-name" data-p="${p}" aria-label="Player ${p + 1} name">
           <div class="seg seg-small"><button role="radio" aria-checked="${!isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="human">Human</button><button role="radio" aria-checked="${isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="ai">AI</button></div></div>
+        ${isAISetup(p) ? `<div class="row"><span class="fine">Strength</span><select data-act="setup-level" data-p="${p}" aria-label="AI strength">${AI_LEVELS.map(([v, l]) => `<option value="${v}"${(s.levels?.[p] || 'medium') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
         ${mine.map((f) => `<div class="chips" role="radiogroup" aria-label="Colour">${FACTIONS.map((c, i) => `<button class="chip${colors[f] === i ? ' on' : ''}" style="--c:${c.color}" title="${c.name}" data-act="setup-color" data-f="${f}" data-i="${i}" aria-label="${c.name}"></button>`).join('')}</div>`).join('')}
       </div>`;
     }).join('');
@@ -164,6 +166,7 @@ export function createGameView(root) {
       players: Array.from({ length: n }, (_, f) => f % s.players),
       names: Array.from({ length: s.players }, (_, p) => (s.names[p] || '').trim() || (isAISetup(p) ? `AI ${p + 1}` : `Player ${p + 1}`)),
       types: Array.from({ length: s.players }, (_, p) => (isAISetup(p) ? 'ai' : 'human')),
+      levels: Array.from({ length: s.players }, (_, p) => s.levels?.[p] || 'medium'),
       pile: shuffled(getBoard(s.board).CAPITALS),
       picks: [],
       ready: true, // false while the device is being passed to the next player
@@ -221,6 +224,7 @@ export function createGameView(root) {
         factionNames: G.colors.map((i) => FACTIONS[i].name), playerNames: d.names,
       });
       G.types = d.types || d.names.map(() => 'human');
+      G.levels = d.levels || d.names.map(() => 'medium');
       G.draft = null;
       undo = [];
       resetSelection();
@@ -798,8 +802,45 @@ export function createGameView(root) {
         }
       }
     }
+    const p = decidingPlayer(g);
+    if (p !== null && isAI(p) && (G.levels?.[p] || 'rules') !== 'rules' && searchWorker()) return () => think(p);
     const a = aiAction(g, isAI);
     return a ? () => aiAct(a) : null;
+  }
+
+  // Search AIs think in a background worker; the answer is used only if the game hasn't moved on.
+  let worker = null;
+  let thinking = null;
+  function searchWorker() {
+    if (worker === null) {
+      try { worker = new Worker(new URL('../engine/search-worker.js', import.meta.url), { type: 'module' }); } catch { worker = false; }
+      if (worker) {
+        worker.onmessage = (e) => {
+          const t = thinking;
+          if (!t || e.data.id !== t.id) return;
+          thinking = null;
+          if (G.g === t.g && G.g.log.length === t.stamp) {
+            if (e.data.action) aiAct(e.data.action);
+            else if (e.data.error) { console.warn('Search AI failed:', e.data.error); const a = aiAction(G.g, isAI); if (a) aiAct(a); }
+          }
+          render();
+        };
+      }
+    }
+    return worker;
+  }
+  function decidingPlayer(g) {
+    if (g.stack.length) return null;
+    if (g.phase === 'actions' && g.turn) return playerOf(g, g.turn.faction);
+    if (g.phase === 'mobilize') return playerOf(g, mobilizingFaction(g));
+    return null;
+  }
+  function think(p) {
+    const g = G.g;
+    const id = (thinking?.id || 0) + 1;
+    thinking = { id, g, stamp: g.log.length };
+    const aiPlayers = Array.from({ length: g.players }, (_, q) => q).filter((q) => isAI(q));
+    worker.postMessage({ id, state: g, aiPlayers, level: G.levels[p] });
   }
 
   function aiAct(action) {
@@ -816,7 +857,7 @@ export function createGameView(root) {
   }
 
   function scheduleAI() {
-    if (aiTimer) return;
+    if (aiTimer || thinking) return;
     const next = nextAutomatic();
     if (!next) return;
     aiTimer = setTimeout(() => {
@@ -862,6 +903,7 @@ export function createGameView(root) {
         break;
       }
       case 'setup-name': return;
+      case 'setup-level': return;
       case 'setup-type': { const t = G.setup.types || []; t[Number(el.dataset.p)] = el.dataset.v; G.setup.types = t; persist(); break; }
       case 'ai-speed': G.aiSpeed = Number(el.dataset.i); persist(); break;
       case 'let-roll': humanWindow = battleKey(g); break;
@@ -872,7 +914,7 @@ export function createGameView(root) {
       case 'abandon': G.draft = null; persist(); break;
       case 'new':
         if (g && g.phase !== 'over' && !confirm('Abandon this game?')) return;
-        clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
+        clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; G.levels = null; thinking = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
         break;
       case 'undo':
         if (undo.length) { G.g = undo.pop(); resetSelection(); cardPlay = null; error = ''; persist(); }
@@ -958,6 +1000,7 @@ export function createGameView(root) {
   root.addEventListener('change', (e) => {
     const a = e.target.dataset.act;
     if (a === 'setup-board') { G.setup.board = e.target.value; persist(); render(); }
+    if (a === 'setup-level') { const l = G.setup.levels || []; l[Number(e.target.dataset.p)] = e.target.value; G.setup.levels = l; persist(); }
     if (a === 'amt-set') { amount = parseInt(e.target.value, 10) || 0; render(); }
   });
   root.addEventListener('input', (e) => {

@@ -42,7 +42,7 @@ function threat(state, f, id) {
 }
 
 /** Where new units help most: next to things worth taking, and under threat. */
-function placementScore(state, f, id) {
+export function placementScore(state, f, id) {
   const B = getBoard(state.board);
   let s = 0;
   for (const n of B.neighbors(id)) {
