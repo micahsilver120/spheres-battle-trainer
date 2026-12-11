@@ -363,3 +363,12 @@ main:has(#view-game:not([hidden])) { max-width: none; padding: 8px 8px 0; }
 
 .game-side .seg { flex-wrap: wrap; }
 
+
+/* Who is who: player names with their faction colours, always above the map. */
+.player-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 6px 10px; margin: 0 0 6px; background: var(--panel, #1d2129); border-radius: 10px; font-size: 13px; position: sticky; top: 0; z-index: 3; }
+.pl-item { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid transparent; }
+.pl-item .fchip { width: 14px; height: 14px; }
+.pl-item b { margin-left: 3px; font-weight: 600; }
+.pl-active { border-color: var(--accent, #f5c542); background: rgba(245, 197, 66, .12); }
+.pl-out { opacity: .45; }
+.fchip-out { opacity: .3; }

@@ -9,7 +9,7 @@ import {
   newGame, cloneState, activeFaction, legalActions, applyAction, movable, unitsOn, ownerOf,
   standings, summary, mobilizationCount, factionsPerPlayer, roundsFor, canAct, playerOf, handSize,
   factionName, playerName, cardOptions, cardFactions, cardFields, checkCard, discardOptions,
-  roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction,
+  roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf,
 } from '../engine/index.js';
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
 import { boardSvg } from './board-svg.js';
@@ -347,6 +347,16 @@ export function createGameView(root) {
     const line = `${g.deck.length} left · ${g.drawn || 0} drawn`;
     if (!G.info?.deckFactions) return line;
     return `${line} ${[...counts].sort((a, b) => a[0] - b[0]).map(([f, k]) => `<span class="deckcount">${chip(f)}${k}</span>`).join('')}`;
+  }
+
+  // Always above the map: which colours belong to which player, with the active one marked.
+  function playerLegend(g) {
+    const active = g.phase === 'actions' && g.turn ? g.turn.faction : g.phase === 'battle' ? g.battle.attacker : g.phase === 'mobilize' ? mobilizingFaction(g) : null;
+    return `<div class="player-legend">${Array.from({ length: g.players }, (_, p) => {
+      const fs = g.factions.filter((x) => x.player === p).map((x) => x.id);
+      const out = fs.every((f) => !spacesOf(g, f).length);
+      return `<span class="pl-item${fs.includes(active) ? ' pl-active' : ''}${out ? ' pl-out' : ''}">${fs.map((f) => `<span class="fchip${spacesOf(g, f).length ? '' : ' fchip-out'}" style="--c:${fColor(f).color}" title="${esc(factionName(g, f))}"></span>`).join('')}<b>${pName(g, p)}</b>${isAI(p) ? ` <span class="fine">AI${G.levels?.[p] ? ` ${AI_LEVELS.find(([v]) => v === G.levels[p])?.[1] || ''}` : ''}</span>` : ''}</span>`;
+    }).join('')}</div>`;
   }
 
   function header() {
@@ -747,6 +757,7 @@ export function createGameView(root) {
             <span class="fine">Zoom</span>
             <div class="seg seg-small">${ZOOMS.map((z, i) => `<button role="radio" aria-checked="${i === (G.zoom || 0)}" data-act="zoom" data-z="${i}">${z}×</button>`).join('')}</div>
           </div>
+          ${g ? playerLegend(g) : ''}
           <div class="map-wrap">
             ${boardSvg(B(), {
               units: (id) => sp(id)?.units || 0,
