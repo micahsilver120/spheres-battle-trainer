@@ -5,6 +5,7 @@ import { createSolver } from '../combat.js';
 import { getBoard } from '../board.js';
 import { BOARD_LIST, DEFAULT_BOARD } from '../boards/index.js';
 import { FACTIONS } from '../factions.js';
+import { SYMBOL_DEFS, icon, territoryLabel, unitBadge } from './map-symbols.js';
 import { state, save, on, emit } from '../store.js';
 import { esc, pct, num1, clamp } from '../ui.js';
 
@@ -96,26 +97,14 @@ export function createMapView(root) {
     let out = '';
     for (const t of B.territories) {
       const n = units(t.id);
-      const owner = cur().owner[t.id];
-      const icons = `${t.oil ? '⛽' : ''}${t.poi ? '✦' : ''}${t.capital ? '★' : ''}`;
-      if (n) {
-        const f = FACTIONS[owner] || { color: '#ddd', text: '#111' };
-        out += `<g class="badge" transform="translate(${t.x},${t.y}) scale(${k()})">
-          <circle r="8.5" fill="${f.color}" stroke="#000" stroke-width="1"/>
-          <text y="3.3" fill="${f.text}">${n}</text></g>`;
-      } else {
-        out += `<g transform="translate(${t.x},${t.y}) scale(${k()})"><text class="val" y="4">${t.value}</text></g>`;
-      }
-      if (icons) out += `<g transform="translate(${t.x},${t.y}) scale(${k()})"><text class="ico" y="${n ? 17 : 14}">${icons}</text></g>`;
+      const badge = n ? unitBadge(n, FACTIONS[cur().owner[t.id]]) : '';
+      out += `<g class="tlabel" transform="translate(${t.x},${t.y}) scale(${k()})">${territoryLabel(t, badge)}</g>`;
     }
     for (const s of B.seas) {
       const n = units(s.id);
       if (!n) continue;
-      const f = FACTIONS[cur().owner[s.id]] || { color: '#ddd', text: '#111' };
       for (const c of [s, ...(s.alt ? [s.alt] : [])]) {
-        out += `<g class="badge" transform="translate(${c.x},${c.y}) scale(${k()})">
-          <circle r="8.5" fill="${f.color}" stroke="#000" stroke-width="1"/>
-          <text y="3.3" fill="${f.text}">${n}</text></g>`;
+        out += `<g transform="translate(${c.x},${c.y}) scale(${k()})">${unitBadge(n, FACTIONS[cur().owner[s.id]])}</g>`;
       }
     }
     return out;
@@ -176,7 +165,7 @@ export function createMapView(root) {
     if (!selected) {
       return `<div class="panel"><p>Tap a territory or sea zone to set its units and owner, then attack from it.</p>
         <p class="fine">Number = regional production (or units, in a faction-coloured badge).
-        ⛽ oil field · ✦ point of interest · ★ capital. Grey land is neutral and can't be entered.
+        ${icon('oil')} oil field · ${icon('poi')} point of interest (draw a card) · <span class="cap-chip">${icon('star', 11)} CAPITAL</span> capital city. Grey land is neutral and can't be entered.
         Blue dotted lines join a sea zone to its coasts, white dashed lines join sea zones, orange lines are straits.
         A, B and C on the edges are the same connection on both sides.</p></div>`;
     }
@@ -226,7 +215,7 @@ export function createMapView(root) {
       </div>
       <div class="map-wrap">
         <svg class="board" style="width:max(100%, ${Math.round(900 * zoom)}px)" viewBox="${B.viewBox.x} ${B.viewBox.y} ${B.viewBox.w} ${B.viewBox.h}" role="group" aria-label="Board map">
-          <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+          <defs>${SYMBOL_DEFS}<marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
             <path d="M0,0L10,5L0,10z" fill="#fff"/></marker></defs>
           <rect x="${B.viewBox.x}" y="${B.viewBox.y}" width="${B.viewBox.w}" height="${B.viewBox.h}" class="ocean"/>
           <g class="links">${linksSvg()}</g>

@@ -9,6 +9,7 @@ SPHERE_COLORS = {
   'saf': '#e8892c', 'aus': '#f2b640'}
 SC = 3  # upsample factor for smoother outlines
 BORDER_SMOOTH = 3.0  # blur (board px) for borders between territories
+COAST_SMOOTH = 1.8   # blur (board px) for coastlines
 
 im = cv2.imread('board.png')
 terr = np.load('terr.npy')
@@ -71,7 +72,13 @@ for l in range(N + 1):
 
 # Interior borders: re-decide labels inside the land with a much stronger blur,
 # so borders between territories are smooth while coastlines keep their detail.
-land_up = best_l >= 0
+# Coastlines: smooth the whole land outline; islands the blur would erase keep their light outline.
+land_light = best_l >= 0
+heavy_land = cv2.GaussianBlur(land_light.astype(np.float32), (0, 0), SC * COAST_SMOOTH) > 0.5
+n_cc, cc_l = cv2.connectedComponents(land_light.astype(np.uint8))
+kept = np.unique(cc_l[heavy_land & land_light])
+lost = np.isin(cc_l, kept, invert=True) & land_light
+land_up = heavy_land | lost
 heavy_v = np.zeros((H * SC, W * SC), np.float32)
 heavy_l = best_l.copy()
 for l in range(N + 1):

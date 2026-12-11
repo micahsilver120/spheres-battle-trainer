@@ -227,10 +227,9 @@ main:has(#view-map:not([hidden])) { max-width: 1100px; }
 .seazone.target .sea-ring { stroke: var(--att); stroke-width: 2.8; stroke-dasharray: none; }
 .wrap { font-size: 9px; font-weight: 800; fill: #f0a8e8; text-anchor: middle; pointer-events: none; }
 .labels text { text-anchor: middle; pointer-events: none; }
-.labels .val { font-size: 11px; font-weight: 800; fill: #fff; paint-order: stroke; stroke: rgba(0,0,0,.55); stroke-width: 2.5px; }
-.labels .ico { font-size: 6.5px; fill: #fff; paint-order: stroke; stroke: rgba(0,0,0,.6); stroke-width: 1.5px; }
+.labels .val { font-weight: 900; fill: #fff; paint-order: stroke; stroke: rgba(0,0,0,.75); stroke-width: 3px; stroke-linejoin: round; letter-spacing: -.5px; }
 .badge { pointer-events: none; }
-.badge text { font-size: 10px; font-weight: 800; text-anchor: middle; }
+.badge text { font-weight: 900; text-anchor: middle; }
 .arrow { stroke: #fff; stroke-width: 2.5; stroke-dasharray: 5 3; pointer-events: none; }
 .lk { pointer-events: none; fill: none; }
 .lk-sea { stroke: rgba(235,235,235,.45); stroke-width: 1.1; stroke-dasharray: 3 3; }
@@ -253,3 +252,8 @@ main:has(#view-map:not([hidden])) { max-width: 1100px; }
 .chip.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .chip-none { background: var(--panel-2); color: var(--muted); font-size: 14px; }
 .map-tools { max-width: 640px; }
+
+.labels .cap rect { fill: #0b0b0b; stroke: rgba(255,255,255,.5); stroke-width: .5px; }
+.labels .cap text { fill: #fff; font-weight: 800; text-anchor: start; }
+.inline-sym { vertical-align: -3px; }
+.cap-chip { display: inline-flex; align-items: center; gap: 3px; background: #0b0b0b; color: #fff; font-weight: 800; font-size: 11px; padding: 1px 5px; border-radius: 4px; border: 1px solid #555; }

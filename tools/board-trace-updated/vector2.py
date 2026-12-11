@@ -3,6 +3,7 @@ sys.path.insert(0, '.')
 from seeds2 import SEEDS
 from spheres2 import SPHERES, SPHERE_OF
 SC = 2
+COAST_SMOOTH = 3.5
 terr = np.load('terr.npy'); sphere = np.load('sphere.npy')
 H, W = terr.shape; N = len(SEEDS)
 k3 = np.ones((3, 3), np.uint8)
@@ -45,7 +46,13 @@ for l in range(N + 1):
     up = cv2.GaussianBlur(up, (0, 0), SC * 1.2)
     bv = best_v[y0 * SC:y1 * SC, x0 * SC:x1 * SC]; bl = best_l[y0 * SC:y1 * SC, x0 * SC:x1 * SC]
     take = (up > bv) & (up > 0.5); bv[take] = up[take]; bl[take] = l
-land_up = best_l >= 0
+# Coastlines: smooth the whole land outline; islands the blur would erase keep their light outline.
+land_light = best_l >= 0
+heavy_land = cv2.GaussianBlur(land_light.astype(np.float32), (0, 0), SC * COAST_SMOOTH) > 0.5
+n_cc, cc_l = cv2.connectedComponents(land_light.astype(np.uint8))
+kept = np.unique(cc_l[heavy_land & land_light])
+lost = np.isin(cc_l, kept, invert=True) & land_light
+land_up = heavy_land | lost
 heavy_v = np.zeros((H * SC, W * SC), np.float32); heavy_l = best_l.copy()
 for l in range(N + 1):
     m = labels == l
