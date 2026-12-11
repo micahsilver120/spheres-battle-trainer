@@ -1,0 +1,180 @@
+// Game state, setup and mobilization. Pure: no DOM. Functions that change the game
+// mutate the state passed in; use cloneState() first to explore without changing it.
+import { TERRITORIES, SPHERES } from '../board-data.js';
+import { SPACES, SPHERE_TERRITORIES } from '../board.js';
+import { nextRandom, rollD6, shuffle } from './rng.js';
+
+export const FACTION_NAMES = ['White', 'Green', 'Purple', 'Black', 'Blue', 'Brown', 'Red', 'Yellow'];
+export const CAPITALS = TERRITORIES.filter((t) => t.capital).map((t) => t.id);
+export const START_UNITS = 3;
+export const BASE_TURN_CARDS = 2;
+export const PRODUCTION_CAP = 49;
+
+export const cloneState = (s) => structuredClone(s);
+
+export function roundsFor(factionCount, variant4 = false) {
+  if (factionCount === 4 && variant4) return 6;
+  return factionCount >= 8 ? 5 : 6;
+}
+
+// How many factions each player runs, by player count (rulebook setup table).
+export function factionsPerPlayer(players) {
+  if (players === 2) return [3, 4];
+  if (players <= 4) return [2, 2];
+  return [1, 1];
+}
+
+/**
+ * Start a game.
+ * @param {object} opts
+ * @param {number[]} opts.players   player index for each faction, e.g. [0,1,0,1]
+ * @param {number}  [opts.seed]
+ * @param {string[]} [opts.starts]  start capital per faction (skips the card draw)
+ * @param {(faction:number, cards:string[], state:object) => string} [opts.chooseStart]
+ *        picks one of the two drawn start cards; default keeps the first
+ * @param {number}  [opts.rounds]   override the game length
+ */
+export function newGame({ players, seed = 1, starts, chooseStart, rounds } = {}) {
+  if (!players || players.length < 2 || players.length > 8) throw new Error('2 to 8 factions');
+  const n = players.length;
+  const state = {
+    rng: seed >>> 0,
+    round: 1,
+    rounds: rounds ?? roundsFor(n),
+    phase: 'actions', // 'mobilize' | 'actions' | 'battle' | 'over'
+    factions: players.map((player, i) => ({ id: i, name: FACTION_NAMES[i], player, specialCards: 0 })),
+    spaces: {}, // id -> { owner, units } for occupied spaces only
+    cardHolder: {}, // capital id -> faction holding that start-location card
+    deck: [],
+    turn: null,
+    battle: null,
+    mobilize: null,
+    winner: null,
+    log: [],
+  };
+
+  // Start locations.
+  let chosen = starts;
+  if (!chosen) {
+    const pile = shuffle(state, [...CAPITALS]);
+    chosen = [];
+    for (let f = 0; f < n; f++) {
+      const cards = [pile.shift(), pile.shift()];
+      const keep = chooseStart ? chooseStart(f, cards, state) : cards[0];
+      if (!cards.includes(keep)) throw new Error(`faction ${f} must keep one of ${cards}`);
+      chosen.push(keep);
+      pile.push(cards.find((c) => c !== keep));
+    }
+  }
+  if (new Set(chosen).size !== n || chosen.some((c) => !CAPITALS.includes(c))) throw new Error('bad start locations');
+  chosen.forEach((cap, f) => {
+    state.spaces[cap] = { owner: f, units: START_UNITS };
+    state.cardHolder[cap] = f;
+  });
+  log(state, `Start: ${chosen.map((c, f) => `${FACTION_NAMES[f]} ${SPACES.get(c).name}`).join(', ')}`);
+
+  buildTurnDeck(state);
+  return state;
+}
+
+export function log(state, text) {
+  state.log.push(`R${state.round} ${text}`);
+}
+
+// ----- queries ---------------------------------------------------------------
+export const ownerOf = (state, id) => state.spaces[id]?.owner ?? null;
+export const unitsOn = (state, id) => state.spaces[id]?.units ?? 0;
+
+export function spacesOf(state, f) {
+  return Object.keys(state.spaces).filter((id) => state.spaces[id].owner === f);
+}
+export const territoriesOf = (state, f) => spacesOf(state, f).filter((id) => SPACES.get(id).kind === 'land');
+
+export function production(state, f) {
+  return territoriesOf(state, f).reduce((sum, id) => sum + SPACES.get(id).value, 0);
+}
+export const productionUnits = (p) => Math.floor(Math.min(p, PRODUCTION_CAP) / 3) + 1;
+
+export function spheresOf(state, f) {
+  return SPHERES.filter((s) => SPHERE_TERRITORIES[s.id].every((id) => ownerOf(state, id) === f)).map((s) => s.id);
+}
+export const capitalsOf = (state, f) => territoriesOf(state, f).filter((id) => SPACES.get(id).capital);
+export const oilOf = (state, f) => territoriesOf(state, f).filter((id) => SPACES.get(id).oil);
+export const startCardsOf = (state, f) => Object.keys(state.cardHolder).filter((c) => state.cardHolder[c] === f);
+export const totalUnits = (state, f) => spacesOf(state, f).reduce((s, id) => s + state.spaces[id].units, 0);
+export const isAlive = (state, f) => spacesOf(state, f).length > 0;
+
+// Units a faction places in mobilization (special-card discards not modelled).
+export function mobilizationCount(state, f) {
+  if (!territoriesOf(state, f).length) return 0;
+  return productionUnits(production(state, f)) + startCardsOf(state, f).length + spheresOf(state, f).length;
+}
+
+export function summary(state, f) {
+  return {
+    production: production(state, f),
+    spheres: spheresOf(state, f).length,
+    capitals: capitalsOf(state, f).length,
+    startCards: startCardsOf(state, f).length,
+    oil: oilOf(state, f).length,
+    units: totalUnits(state, f),
+    territories: territoriesOf(state, f).length,
+  };
+}
+
+// Placement order: production, then spheres, capitals, oil, then a die roll.
+export function placementOrder(state) {
+  const rows = state.factions.map((_, f) => ({ f, ...summary(state, f), roll: 0 }));
+  const key = (r) => [r.production, r.spheres, r.capitals, r.oil];
+  const same = (a, b) => key(a).every((v, i) => v === key(b)[i]);
+  for (const r of rows) if (rows.some((o) => o !== r && same(o, r))) r.roll = rollD6(state) + nextRandom(state) / 10;
+  rows.sort((a, b) => b.production - a.production || b.spheres - a.spheres || b.capitals - a.capitals
+    || b.oil - a.oil || b.roll - a.roll);
+  return rows.map((r) => r.f);
+}
+
+// ----- turn deck -------------------------------------------------------------
+export function buildTurnDeck(state) {
+  const deck = [];
+  state.factions.forEach((_, f) => {
+    if (!isAlive(state, f)) return;
+    const cards = BASE_TURN_CARDS + (state.round === 1 ? 0 : oilOf(state, f).length);
+    for (let i = 0; i < cards; i++) deck.push(f);
+  });
+  state.deck = shuffle(state, deck);
+  state.phase = 'actions';
+  state.turn = null;
+  return state.deck;
+}
+
+// ----- mobilization ----------------------------------------------------------
+export function startMobilization(state) {
+  const order = placementOrder(state).filter((f) => mobilizationCount(state, f) > 0);
+  state.phase = 'mobilize';
+  state.mobilize = { order, index: 0, remaining: order.length ? mobilizationCount(state, order[0]) : 0 };
+  log(state, `Mobilization order: ${order.map((f) => `${FACTION_NAMES[f]} (${mobilizationCount(state, f)})`).join(', ')}`);
+  if (!order.length) finishMobilization(state);
+  return state.mobilize;
+}
+
+export const mobilizingFaction = (state) => (state.phase === 'mobilize' ? state.mobilize.order[state.mobilize.index] : null);
+
+export function placeUnits(state, territory, count = 1) {
+  if (state.phase !== 'mobilize') throw new Error('not in mobilization');
+  const f = mobilizingFaction(state);
+  const m = state.mobilize;
+  if (SPACES.get(territory)?.kind !== 'land' || ownerOf(state, territory) !== f) throw new Error('place only on your own territories');
+  if (!Number.isInteger(count) || count < 1 || count > m.remaining) throw new Error(`can place 1..${m.remaining}`);
+  state.spaces[territory].units += count;
+  m.remaining -= count;
+  if (m.remaining === 0) {
+    m.index++;
+    if (m.index >= m.order.length) finishMobilization(state);
+    else m.remaining = mobilizationCount(state, m.order[m.index]);
+  }
+}
+
+function finishMobilization(state) {
+  state.mobilize = null;
+  buildTurnDeck(state);
+}
