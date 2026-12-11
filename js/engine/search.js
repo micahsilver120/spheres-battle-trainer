@@ -62,11 +62,18 @@ const everyone = () => true;
 
 /** Play to the end with the rule AI on every side. Returns `player`'s result, 0 to ~1.2. */
 export function playout(s, player) {
-  for (let i = 0; i < 20000 && s.phase !== 'over'; i++) {
-    if (s.phase === 'actions' && !s.turn && !s.stack.length) { activeFaction(s); continue; }
-    const a = aiAction(s, everyone);
-    if (!a) break;
-    try { applyAction(s, a); } catch { break; }
+  // Nobody reads the errors of a simulated game, and stack traces are costly.
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 0;
+  try {
+    for (let i = 0; i < 20000 && s.phase !== 'over'; i++) {
+      if (s.phase === 'actions' && !s.turn && !s.stack.length) { activeFaction(s); continue; }
+      const a = aiAction(s, everyone);
+      if (!a) break;
+      try { applyAction(s, a); } catch { break; }
+    }
+  } finally {
+    Error.stackTraceLimit = limit;
   }
   return outcome(s, player);
 }

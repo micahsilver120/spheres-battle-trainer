@@ -68,7 +68,7 @@ function tryCards(state, player, kinds, judge = () => true) {
 /** Would this action make the pending battle round better for `side`? */
 function helpsRound(state, action, side) {
   const before = roundResult(state.battle);
-  const trial = cloneState(state);
+  const trial = cloneState({ ...state, log: [] }); // the log isn't needed for a look-ahead
   try { applyAction(trial, action); } catch { return false; }
   if (!trial.battle?.pending) return false;
   const after = roundResult(trial.battle);
