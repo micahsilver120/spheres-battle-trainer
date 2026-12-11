@@ -1,6 +1,7 @@
 rules_version = '2';
 // Security rules for the Spheres of Influence Battle Trainer.
 // Paste into Firebase console → Firestore Database → Rules, then Publish.
+// (Firestore itself caps each document at 1 MB, so no size rule is needed here.)
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -9,8 +10,7 @@ service cloud.firestore {
     match /games/{gameId} {
       allow read: if request.auth != null;
       allow create: if request.auth != null
-        && request.resource.data.uploadedBy == request.auth.uid
-        && request.resource.size < 900000;
+        && request.resource.data.uploadedBy == request.auth.uid;
       allow update, delete: if false;
     }
 
@@ -31,8 +31,7 @@ service cloud.firestore {
       allow update: if request.auth != null
         && request.resource.data.host == resource.data.host
         && (request.resource.data.v == resource.data.v
-            || request.resource.data.v == resource.data.v + 1)
-        && request.resource.size < 900000;
+            || request.resource.data.v == resource.data.v + 1);
       allow delete: if request.auth != null && resource.data.host == request.auth.uid;
     }
   }
