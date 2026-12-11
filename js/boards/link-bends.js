@@ -26,8 +26,16 @@ export const LINK_BENDS = {
       "y": 151
     },
     "natl|north": {
-      "x": 467,
-      "y": 41
+      "via": [
+        {
+          "x": 475,
+          "y": 52
+        },
+        {
+          "x": 489,
+          "y": 52
+        }
+      ]
     },
     "biscay|north": {
       "x": 502,
@@ -100,18 +108,14 @@ export const LINK_BENDS = {
     "phil|kor": {
       "via": [
         {
-          "x": 976,
-          "y": 219
+          "x": 970,
+          "y": 218
         },
         {
-          "x": 974,
-          "y": 209
+          "x": 968,
+          "y": 206
         }
       ]
-    },
-    "phil|jap": {
-      "x": 1021,
-      "y": 213
     }
   },
   "updated": {

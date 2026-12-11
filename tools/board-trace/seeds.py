@@ -18,7 +18,7 @@ SEEDS = [
   ('bra','Brazil','lat',367,410,4,'oil','Brasilia',False),
   ('arg','Argentina','lat',368,485,1,'mark',None,False),
   ('ice','Iceland','nor',463,38,1,'mark',None,True),
-  ('gbr','Britain','nor',482,80,4,None,'London',True),
+  ('gbr','United Kingdom','nor',482,80,4,None,'London',True),
   ('sca','Scandinavia','nor',548,52,2,'oil',None,True),
   ('fin','Finland','nor',597,48,1,None,None,False),
   ('ger','Germany','weu',520,123,4,None,'Berlin',False),
