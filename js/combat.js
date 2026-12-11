@@ -241,12 +241,13 @@ export const odds = (a, d, rules) => createSolver(rules).odds(a, d);
 // ---------------------------------------------------------------------------
 export const SPECIAL_FACES = ['cancel', 'kill', 'blank'];
 
-export function rollRound(a, d, { rules = DEFAULT_RULES, attDice, rng = Math.random } = {}) {
+export function rollRound(a, d, { rules = DEFAULT_RULES, attDice, defDice, rng = Math.random } = {}) {
   const r = normalizeRules(rules);
   if (a <= 0 || d <= 0) throw new Error('battle is already over');
   const kMax = Math.min(r.maxDice, a);
   const k = Math.max(1, Math.min(kMax, attDice ?? kMax));
-  const j = Math.min(r.maxDice, d);
+  const jMax = Math.min(r.maxDice, d);
+  const j = Math.max(1, Math.min(jMax, defDice ?? jMax));
   const die = () => 1 + Math.floor(rng() * 6);
   const attRoll = Array.from({ length: k }, die);
   const defRoll = Array.from({ length: j }, die);
