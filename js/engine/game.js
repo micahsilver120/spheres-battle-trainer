@@ -3,6 +3,7 @@
 import { getBoard } from '../board.js';
 import { DEFAULT_BOARD } from '../boards/index.js';
 import { nextRandom, rollD6, shuffle } from './rng.js';
+import { CARD_TYPES, CARD_KINDS } from './card-types.js';
 
 export const FACTION_NAMES = ['White', 'Green', 'Purple', 'Black', 'Blue', 'Brown', 'Red', 'Yellow'];
 export const START_UNITS = 3;
@@ -44,7 +45,8 @@ export function newGame({ players, seed = 1, starts, chooseStart, rounds, board 
     round: 1,
     rounds: rounds ?? roundsFor(n),
     phase: 'actions', // 'mobilize' | 'actions' | 'battle' | 'over'
-    factions: players.map((player, i) => ({ id: i, name: FACTION_NAMES[i], player, specialCards: 0 })),
+    players: Math.max(...players) + 1,
+    factions: players.map((player, i) => ({ id: i, name: FACTION_NAMES[i], player })),
     spaces: {}, // id -> { owner, units } for occupied spaces only
     cardHolder: {}, // capital id -> faction holding that start-location card
     deck: [],
@@ -53,7 +55,16 @@ export function newGame({ players, seed = 1, starts, chooseStart, rounds, board 
     mobilize: null,
     winner: null,
     log: [],
+    // Special cards: a shared deck, one hand per player (players own the cards, not factions).
+    cards: { deck: [], discard: [], hands: {}, table: [], nextId: 1 },
+    stack: [], // cards played and waiting for responses (Intercept)
+    effects: { ceaseFire: [], nuked: [] }, // effects that last until the round ends
   };
+  for (let p = 0; p < state.players; p++) state.cards.hands[p] = [];
+  for (const kind of CARD_KINDS) {
+    for (let i = 0; i < CARD_TYPES[kind].count; i++) state.cards.deck.push({ id: state.cards.nextId++, kind });
+  }
+  shuffle(state, state.cards.deck);
 
   // Start locations.
   let chosen = starts;
@@ -76,8 +87,38 @@ export function newGame({ players, seed = 1, starts, chooseStart, rounds, board 
   log(state, `Start: ${chosen.map((c, f) => `${FACTION_NAMES[f]} ${B.SPACES.get(c).name}`).join(', ')}`);
 
   buildTurnDeck(state);
+  state.phase = 'actions';
   return state;
 }
+
+// ----- special cards ------------------------------------------------------------
+export const playerOf = (state, f) => state.factions[f].player;
+export const handOf = (state, player) => state.cards.hands[player];
+export const handSize = (state, player) => state.cards.hands[player].length;
+
+/** Draw the top special card into a player's hand. An empty deck reshuffles the discard pile. */
+export function drawCard(state, player) {
+  const c = state.cards;
+  if (!c.deck.length) {
+    if (!c.discard.length) return null;
+    c.deck = shuffle(state, c.discard);
+    c.discard = [];
+    log(state, 'Special card deck reshuffled from the discard pile');
+  }
+  const card = c.deck.shift();
+  c.hands[player].push(card);
+  return card;
+}
+
+/** Take a card out of a player's hand (throws if they do not hold it). */
+export function takeFromHand(state, player, cardId) {
+  const hand = state.cards.hands[player];
+  const i = hand.findIndex((x) => x.id === cardId);
+  if (i < 0) throw new Error(`player ${player + 1} does not hold card ${cardId}`);
+  return hand.splice(i, 1)[0];
+}
+
+export const cardName = (card) => CARD_TYPES[card.kind].name;
 
 export function log(state, text) {
   state.log.push(`R${state.round} ${text}`);
@@ -145,16 +186,24 @@ export function buildTurnDeck(state) {
     for (let i = 0; i < cards; i++) deck.push(f);
   });
   state.deck = shuffle(state, deck);
-  state.phase = 'actions';
   state.turn = null;
   return state.deck;
 }
 
 // ----- mobilization ----------------------------------------------------------
+/** Start a new round after the first: clear round effects, form the turn deck, mobilize. */
+export function startRound(state) {
+  state.effects = { ceaseFire: [], nuked: [] };
+  for (const t of state.cards.table) state.cards.discard.push(t.card);
+  state.cards.table = [];
+  buildTurnDeck(state);
+  startMobilization(state);
+}
+
 export function startMobilization(state) {
   const order = placementOrder(state).filter((f) => mobilizationCount(state, f) > 0);
   state.phase = 'mobilize';
-  state.mobilize = { order, index: 0, remaining: order.length ? mobilizationCount(state, order[0]) : 0 };
+  state.mobilize = { order, index: 0, placedAny: false, remaining: order.length ? mobilizationCount(state, order[0]) : 0 };
   log(state, `Mobilization order: ${order.map((f) => `${FACTION_NAMES[f]} (${mobilizationCount(state, f)})`).join(', ')}`);
   if (!order.length) finishMobilization(state);
   return state.mobilize;
@@ -170,14 +219,20 @@ export function placeUnits(state, territory, count = 1) {
   if (!Number.isInteger(count) || count < 1 || count > m.remaining) throw new Error(`can place 1..${m.remaining}`);
   state.spaces[territory].units += count;
   m.remaining -= count;
-  if (m.remaining === 0) {
-    m.index++;
-    if (m.index >= m.order.length) finishMobilization(state);
-    else m.remaining = mobilizationCount(state, m.order[m.index]);
-  }
+  m.placedAny = true;
+  if (m.remaining === 0) nextPlacer(state);
+}
+
+/** Move on to the next faction in placement order (or end mobilization). */
+export function nextPlacer(state) {
+  const m = state.mobilize;
+  m.index++;
+  if (m.index >= m.order.length) finishMobilization(state);
+  else m.remaining = mobilizationCount(state, m.order[m.index]);
 }
 
 function finishMobilization(state) {
   state.mobilize = null;
-  buildTurnDeck(state);
+  state.phase = 'actions';
+  state.turn = null;
 }

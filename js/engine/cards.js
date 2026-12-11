@@ -1,0 +1,599 @@
+// Special cards: when each one can be played, what it does, and Intercept responses.
+//
+// A card is played by a player on behalf of one of their factions ("you" on the card):
+//   { type: 'card', player, card: cardId, faction?, ...params }
+// If another player could respond with Intercept (or the defender with Anti-Air against a
+// Drone), the card waits on state.stack until someone plays a response or
+// { type: 'resolveCard' } lets it go ahead. Otherwise it takes effect at once.
+import { getBoard } from '../board.js';
+import { shuffle } from './rng.js';
+import {
+  log, ownerOf, unitsOn, spacesOf, territoriesOf, capitalsOf, oilOf, FACTION_NAMES, playerOf,
+  takeFromHand, cardName, mobilizationCount,
+} from './game.js';
+import {
+  takeControl, removeUnits, rollSpecial, isBlocked, winBattle, finishBattle, endTurn, roundResult, movable,
+} from './actions.js';
+import { CARD_TYPES } from './card-types.js';
+
+const board = (state) => getBoard(state.board);
+const fname = (f) => FACTION_NAMES[f];
+const sname = (state, id) => board(state).SPACES.get(id)?.name ?? id;
+
+export const factionsOfPlayer = (state, player) => state.factions.filter((x) => x.player === player).map((x) => x.id);
+const isLand = (state, id) => board(state).SPACES.get(id)?.kind === 'land';
+const isSea = (state, id) => board(state).isSea(id);
+const nextToMine = (state, f, id) => board(state).neighbors(id).some((n) => ownerOf(state, n) === f && isLand(state, n));
+const needSpace = (state, id) => { if (!board(state).SPACES.has(id)) throw new Error(`unknown space ${id}`); };
+
+/** Which side of the current battle a player is on, or null. */
+export function battleSide(state, player) {
+  const b = state.battle;
+  if (!b) return null;
+  if (playerOf(state, b.attacker) === player) return 'att';
+  if (playerOf(state, b.defender) === player) return 'def';
+  return null;
+}
+const sideFaction = (b, side) => (side === 'att' ? b.attacker : b.defender);
+
+const atDeclaration = (state) => state.phase === 'battle' && state.battle.rounds === 0 && !state.battle.pending && !state.battle.won;
+const ownTurnOpen = (state, f) => state.phase === 'actions' && state.turn?.faction === f;
+
+// ----- timing: may `player` play `kind` now, and for which faction? ----------------
+// Returns the faction the card is played for, or throws with the reason.
+function windowFor(state, kind, player, wanted) {
+  const mine = factionsOfPlayer(state, player);
+  const pick = (allowed) => {
+    const ok = allowed.filter((f) => mine.includes(f));
+    if (!ok.length) throw new Error(`${CARD_TYPES[kind].name} can't be played now`);
+    if (wanted !== undefined && wanted !== null) {
+      if (!ok.includes(wanted)) throw new Error(`${CARD_TYPES[kind].name} can't be played for ${fname(wanted)} now`);
+      return wanted;
+    }
+    return ok[0];
+  };
+  const when = CARD_TYPES[kind].when;
+  const b = state.battle;
+  if (state.stack.length && kind !== 'intercept' && !(kind === 'antiAir' && state.stack.at(-1).kind === 'drone')) {
+    throw new Error('respond to the card being played first');
+  }
+  // Bombard: in round 1 the defender may play no cards except Intercept.
+  if (b?.pending?.silenced && battleSide(state, player) === 'def' && kind !== 'intercept') {
+    throw new Error('Bombard: no defender cards this round');
+  }
+  switch (kind) {
+    case 'intercept': {
+      const top = state.stack.at(-1);
+      if (!top) throw new Error('Intercept answers a card being played');
+      if (top.player === player) throw new Error('Intercept answers another player\'s card');
+      return pick(mine);
+    }
+    case 'revolution':
+      if (state.phase === 'mobilize') return pick(mine);
+      if (state.phase === 'actions' && state.turn) return pick([state.turn.faction]);
+      throw new Error('Revolution: during mobilization or on your turn, not in a battle');
+    case 'sparkUnrest': {
+      const t = state.turn;
+      const before = (state.phase === 'actions' && t && t.used === 0 && !t.lastMove) || atDeclaration(state);
+      if (!before || !t) throw new Error('Spark Unrest: before an opponent carries out an action');
+      if (playerOf(state, t.faction) === player) throw new Error('Spark Unrest is played on an opponent\'s turn');
+      return pick(mine);
+    }
+    case 'subStrike': {
+      if (atDeclaration(state) && isSea(state, b.to) && battleSide(state, player) === 'def') return pick([b.defender]);
+      const lm = state.turn?.lastMove;
+      if (state.phase === 'actions' && lm && isSea(state, lm.to) && playerOf(state, lm.faction) !== player && unitsOn(state, lm.to) > 0) return pick(mine);
+      throw new Error('Sub Strike: when an opponent moves into a sea zone or attacks your sea zone');
+    }
+    case 'antiAir':
+      if (atDeclaration(state) && isLand(state, b.to) && battleSide(state, player) === 'def') return pick([b.defender]);
+      throw new Error('Anti-Air: when an attack is declared on your territory');
+    default:
+  }
+  switch (when) {
+    case 'own':
+      if (state.phase !== 'actions' || !state.turn) throw new Error(`${CARD_TYPES[kind].name}: on your turn`);
+      if (CARD_TYPES[kind].action && state.turn.used >= state.turn.actions) throw new Error('this card uses your action, and none is left');
+      return pick([state.turn.faction]);
+    case 'place':
+      if (state.phase !== 'mobilize') throw new Error(`${CARD_TYPES[kind].name}: when your faction places units`);
+      return pick([state.mobilize.order[state.mobilize.index]]);
+    case 'mobilize':
+      if (state.phase !== 'mobilize') throw new Error(`${CARD_TYPES[kind].name}: during mobilization`);
+      return pick(mine);
+    case 'mobStart':
+      if (state.phase !== 'mobilize' || state.mobilize.placedAny) throw new Error('Arms Race: at the start of mobilization, before anyone places');
+      return pick(mine);
+    case 'declare':
+      if (!atDeclaration(state) || battleSide(state, player) !== 'att') throw new Error(`${CARD_TYPES[kind].name}: when you declare an attack`);
+      return pick([b.attacker]);
+    case 'combat': {
+      const side = battleSide(state, player);
+      if (state.phase !== 'battle' || b.won || !side) throw new Error(`${CARD_TYPES[kind].name}: in a battle you are fighting`);
+      return pick([sideFaction(b, side)]);
+    }
+    default:
+      throw new Error(`no timing for ${kind}`);
+  }
+}
+
+// ----- effects ----------------------------------------------------------------
+// check(state, ctx) throws if the card can't do anything useful with these params;
+// apply(state, ctx) carries it out. ctx = { player, faction, kind, params, entry }.
+const EFFECTS = {
+  airSupremacy: { apply(state) { state.turn.actions++; } },
+  convoy: { apply(state) { state.turn.redeploys += 3; } },
+  charismaticLeader: {
+    check(state, { faction, params }) {
+      if (ownerOf(state, params.to) !== faction || !isLand(state, params.to)) throw new Error('choose one of your territories');
+    },
+    apply(state, { faction, params }) {
+      const n = capitalsOf(state, faction).length;
+      if (n) state.spaces[params.to].units += n;
+      log(state, `  +${n} unit${n === 1 ? '' : 's'} in ${sname(state, params.to)}`);
+    },
+  },
+  conversion: {
+    check(state, { faction, params }) {
+      checkConversion(state, faction, params.first, 2);
+      if (params.second) {
+        if (params.second === params.first) throw new Error('choose a different second territory');
+        const ok = isLand(state, params.second) && ownerOf(state, params.second) === null && !isBlocked(state, params.second)
+          && board(state).SPACES.get(params.second).value <= 1
+          && (nextToMine(state, faction, params.second) || board(state).adjacent(params.first, params.second));
+        if (!ok) throw new Error('second territory: empty, worth 1 or less, next to one of yours');
+      }
+    },
+    apply(state, { faction, params }) {
+      takeControl(state, faction, params.first, 1);
+      if (params.second) takeControl(state, faction, params.second, 1);
+      log(state, `  places in ${sname(state, params.first)}${params.second ? ` and ${sname(state, params.second)}` : ''}`);
+    },
+  },
+  oilBoom: {
+    apply(state, { faction }) {
+      const oil = oilOf(state, faction);
+      for (const id of oil) state.spaces[id].units += 1;
+      log(state, `  +1 unit on ${oil.length} oil territor${oil.length === 1 ? 'y' : 'ies'}`);
+    },
+  },
+  paradrop: {
+    check(state, { faction, params }) {
+      const { base, target } = params;
+      if (ownerOf(state, base) !== faction || !isLand(state, base)) throw new Error('Paradrop starts from one of your territories');
+      if (!isLand(state, target)) throw new Error('Paradrop targets a territory');
+      if (!paradropTargets(state, base).includes(target)) throw new Error('the target must be exactly 2 spaces away');
+    },
+    apply(state, { params }) {
+      state.turn.paradrop = { base: params.base, target: params.target };
+      log(state, `  ${sname(state, params.target)} counts as next to ${sname(state, params.base)} this turn`);
+    },
+  },
+  research: {
+    check(state, { params }) {
+      const top = state.cards.deck.slice(0, 3);
+      if (!top.length) throw new Error('the special card deck is empty');
+      if (params.pick !== undefined && !top.some((c) => c.id === params.pick)) throw new Error('pick one of the top 3 cards');
+    },
+    apply(state, { player, params }) {
+      const top = state.cards.deck.splice(0, 3);
+      const keep = top.find((c) => c.id === params.pick) || top[0];
+      state.cards.hands[player].push(keep);
+      state.cards.deck.push(...top.filter((c) => c !== keep));
+      log(state, `  reveals ${top.map(cardName).join(', ')}; keeps ${cardName(keep)}`);
+    },
+  },
+  resupply: {
+    check(state, { faction, params }) {
+      if (!isSea(state, params.to) || ownerOf(state, params.to) !== faction) throw new Error('choose a sea zone you hold');
+    },
+    apply(state, { params }) { state.spaces[params.to].units += 2; log(state, `  +2 units in ${sname(state, params.to)}`); },
+  },
+  surface: {
+    check(state, { params }) {
+      if (!isSea(state, params.to) || ownerOf(state, params.to) !== null || isBlocked(state, params.to)) throw new Error('choose an empty sea zone');
+    },
+    apply(state, { faction, params }) { takeControl(state, faction, params.to, 1); log(state, `  1 unit surfaces in ${sname(state, params.to)}`); },
+  },
+  rocketFire: {
+    check(state, { faction, params }) {
+      const t = params.target;
+      if (!isLand(state, t) || unitsOn(state, t) !== 1 || !nextToMine(state, faction, t)) throw new Error('choose a territory with a single unit next to one of yours');
+    },
+    apply(state, { faction, params }) {
+      const prev = ownerOf(state, params.target);
+      removeUnits(state, params.target, 1, { byCard: true });
+      takeControl(state, faction, params.target, 1);
+      log(state, `  replaces ${fname(prev)}'s unit in ${sname(state, params.target)}`);
+    },
+  },
+  nuclearMissile: {
+    check(state, { faction, params, player, card }) {
+      const t = params.target;
+      needSpace(state, t);
+      if (!nextToMine(state, faction, t)) throw new Error('choose a space next to one of your territories');
+      const d = params.discards || [];
+      if (new Set(d).size !== 3 || d.includes(card)) throw new Error('discard 3 other cards to launch');
+      for (const id of d) if (!state.cards.hands[player].some((c) => c.id === id)) throw new Error('discard cards from your own hand');
+    },
+    onPlay(state, { player, params, entry }) {
+      // The 3 cards are paid when the missile is launched, even if it is intercepted.
+      entry.paid = params.discards.map((id) => takeFromHand(state, player, id));
+      state.cards.discard.push(...entry.paid);
+      state.turn.used++;
+    },
+    apply(state, { params }) {
+      const n = unitsOn(state, params.target);
+      if (n) removeUnits(state, params.target, n, { byCard: true });
+      state.effects.nuked.push(params.target);
+      log(state, `  ${sname(state, params.target)}: ${n} unit${n === 1 ? '' : 's'} removed; nobody may enter it this round`);
+    },
+    onCancel(state) { endTurn(state); },
+  },
+  icbm: {
+    check(state, { params }) {
+      if (state.round === 1) throw new Error('ICBM cannot be played in round 1');
+      const sp = board(state).SPACES.get(params.target);
+      if (!sp?.capital) throw new Error('choose a territory with a capital');
+    },
+    onPlay(state) { state.turn.used++; },
+    apply(state, { params }) {
+      const faces = Array.from({ length: 6 }, () => rollSpecial(state));
+      const kills = faces.filter((x) => x === 'kill').length;
+      const n = Math.min(kills, unitsOn(state, params.target));
+      if (n) removeUnits(state, params.target, n, { byCard: true });
+      log(state, `  ICBM on ${sname(state, params.target)}: ${kills} kill${kills === 1 ? '' : 's'}, ${n} removed`);
+    },
+  },
+  revolution: {
+    check(state, { params }) {
+      if (!state.cards.discard.length) throw new Error('the discard pile is empty');
+      if (params.pick !== undefined && !state.cards.discard.some((c) => c.id === params.pick)) throw new Error('pick a card from the discard pile');
+    },
+    apply(state, { player, params }) {
+      const pile = state.cards.discard;
+      const i = Math.max(0, pile.findIndex((c) => c.id === params.pick));
+      const [c] = pile.splice(i, 1);
+      state.cards.hands[player].push(c);
+      log(state, `  takes ${cardName(c)} from the discard pile`);
+    },
+  },
+  draft: { apply(state) { state.mobilize.remaining += 2; } },
+  policeState: {
+    check(state, { faction }) {
+      if (state.deck.filter((x) => x === faction).length < 3) throw new Error('needs 3 of your turn cards in the turn deck');
+    },
+    apply(state, { faction }) {
+      for (let i = 0; i < 3; i++) state.deck.splice(state.deck.indexOf(faction), 1);
+      shuffle(state, state.deck);
+      state.mobilize.remaining += 5;
+    },
+  },
+  infrastructure: {
+    apply(state, { faction, entry }) {
+      state.mobilize.remaining += 1;
+      state.cards.table.push({ card: entry.card, faction });
+      entry.keep = true; // stays on the table until the round ends
+    },
+  },
+  maritimePower: {
+    check(state, { faction, params }) {
+      const to = params.to || [];
+      if (to.length < 1 || to.length > 2) throw new Error('choose 1 or 2 sea zones');
+      for (const z of to) {
+        if (!isSea(state, z) || ownerOf(state, z) !== null || isBlocked(state, z) || !nextToMine(state, faction, z)) {
+          throw new Error('choose empty sea zones next to your territories');
+        }
+      }
+    },
+    apply(state, { faction, params }) {
+      const to = params.to.length === 1 ? [params.to[0], params.to[0]] : params.to;
+      for (const z of to) takeControl(state, faction, z, 1);
+      log(state, `  places 2 units at sea: ${to.map((z) => sname(state, z)).join(', ')}`);
+    },
+  },
+  energySector: {
+    apply(state, { faction }) { state.deck.push(faction, faction); shuffle(state, state.deck); },
+  },
+  conspiracy: {
+    check(state, { params }) {
+      if (state.factions[params.target] === undefined) throw new Error('choose a faction');
+      if (!['top', 'bottom'].includes(params.place)) throw new Error('choose top or bottom');
+    },
+    apply(state, { params }) {
+      const pulled = [];
+      const want = Math.min(3, params.count ?? 3);
+      while (pulled.length < want && state.deck.includes(params.target)) {
+        state.deck.splice(state.deck.indexOf(params.target), 1);
+        pulled.push(params.target);
+      }
+      shuffle(state, state.deck);
+      if (params.place === 'top') state.deck.unshift(...pulled); else state.deck.push(...pulled);
+      log(state, `  ${pulled.length} of ${fname(params.target)}'s turn cards go to the ${params.place} of the turn deck`);
+    },
+  },
+  ceaseFire: {
+    check(state, { params }) { if (!isLand(state, params.target)) throw new Error('choose a territory'); },
+    apply(state, { params }) {
+      state.effects.ceaseFire.push(params.target);
+      log(state, `  Cease Fire: nobody may attack or enter ${sname(state, params.target)} until next round`);
+    },
+  },
+  armsRace: {
+    check(state, { params }) {
+      if (!state.mobilize.order.includes(params.target)) throw new Error('choose a faction that places units this round');
+      if (!['first', 'last'].includes(params.position)) throw new Error('choose first or last');
+    },
+    apply(state, { params }) {
+      const m = state.mobilize;
+      m.order.splice(m.order.indexOf(params.target), 1);
+      if (params.position === 'first') m.order.unshift(params.target); else m.order.push(params.target);
+      m.index = 0;
+      m.remaining = mobilizationCount(state, m.order[0]);
+      log(state, `  ${fname(params.target)} places ${params.position}`);
+    },
+  },
+  drone: {
+    check(state, { params }) {
+      const n = params.n ?? Math.min(5, state.battle.att);
+      if (!Number.isInteger(n) || n < 1 || n > Math.min(5, state.battle.att)) throw new Error(`Drone: 1 to ${Math.min(5, state.battle.att)} units`);
+    },
+    onPlay(state, { params }) { params.n = params.n ?? Math.min(5, state.battle.att); },
+    apply(state, { params }) {
+      const b = state.battle;
+      const n = Math.min(params.n, b.att);
+      if (n <= 0) return;
+      b.att -= n;
+      removeUnits(state, b.from, n);
+      const d = Math.min(n, unitsOn(state, b.to));
+      removeUnits(state, b.to, d);
+      log(state, `  Drone: ${n} attacking and ${d} defending units removed`);
+      if (unitsOn(state, b.to) === 0) winBattle(state, 0);
+      else if (b.att <= 0) finishBattle(state);
+    },
+  },
+  antiAir: {
+    check(state, { params }) {
+      const n = params.n ?? 2;
+      if (!Number.isInteger(n) || n < 1 || n > 2) throw new Error('Anti-Air removes 1 or 2 units');
+    },
+    apply(state, ctx) { strikeAttackers(state, ctx, 'Anti-Air'); },
+  },
+  subStrike: {
+    check(state, { params }) {
+      const n = params.n ?? 2;
+      if (!Number.isInteger(n) || n < 1 || n > 2) throw new Error('Sub Strike removes 1 or 2 units');
+    },
+    apply(state, ctx) {
+      if (state.phase === 'battle') { strikeAttackers(state, ctx, 'Sub Strike'); return; }
+      const lm = state.turn.lastMove;
+      const n = Math.min(ctx.params.n ?? 2, lm.units, unitsOn(state, lm.to));
+      removeUnits(state, lm.to, n, { byCard: true });
+      lm.units -= n;
+      log(state, `  Sub Strike: ${n} of ${fname(lm.faction)}'s units in ${sname(state, lm.to)} removed`);
+    },
+  },
+  bombard: {
+    check(state) { if (!isSea(state, state.battle.from) || isSea(state, state.battle.to)) throw new Error('Bombard: attacking from a sea zone onto a territory'); },
+    apply(state) { state.battle.bombard = true; },
+  },
+  carrierSupport: {
+    check(state) { if (!isSea(state, state.battle.from) || isSea(state, state.battle.to)) throw new Error('Carrier Support: attacking from a sea zone onto a territory'); },
+    apply(state) { state.battle.carrier = true; },
+  },
+  sparkUnrest: {
+    apply(state) {
+      if (state.phase === 'battle') { state.battle = null; state.phase = 'actions'; log(state, '  the attack is called off'); }
+      endTurn(state);
+    },
+  },
+  sniper: {
+    check: needRolled,
+    apply(state, { player }) { state.battle.pending.events.push({ type: 'kill', side: battleSide(state, player) }); },
+  },
+  heavyArmor: {
+    check(state, ctx) {
+      needRolled(state, ctx);
+      if (battleSide(state, ctx.player) !== 'def') throw new Error('Heavy Armor is played by the defender');
+    },
+    apply(state) { state.battle.pending.events.push({ type: 'cancelOpp', side: 'def' }); },
+  },
+  eliteUnit: {
+    check(state, ctx) {
+      needRolled(state, ctx);
+      if (battleSide(state, ctx.player) !== 'def' || unitsOn(state, state.battle.to) !== 1) throw new Error('Elite Unit: defending with a single unit');
+    },
+    apply(state) {
+      state.battle.pending.events.push({ type: 'cancelOpp', side: 'def' }, { type: 'kill', side: 'def' });
+    },
+  },
+  combatCopter: {
+    check: needRolled,
+    apply(state, { player, params }) {
+      const side = battleSide(state, player);
+      const pick = params.ignore || bestCopterTargets(state.battle, side);
+      const p = state.battle.pending;
+      for (const { list, index } of pick) {
+        if (list === 'event') { const e = p.events[index]; if (e) e.ignored = true; } else if (!p.ignored[list].includes(index)) p.ignored[list].push(index);
+      }
+      log(state, `  Combat Copter: ${pick.length} of the opponent's dice ignored`);
+    },
+  },
+  specialForces: {
+    apply(state, { player }) {
+      const side = battleSide(state, player);
+      const b = state.battle;
+      b.specialForces[side]++;
+      if (b.pending) b.pending.events.push({ type: 'special', side, face: rollSpecial(state) });
+    },
+  },
+  intercept: { apply() { /* handled by the stack */ } },
+};
+
+function needRolled(state) {
+  if (!state.battle?.pending) throw new Error('play this after the dice of a round are rolled');
+}
+
+function checkConversion(state, f, id, maxValue) {
+  const sp = board(state).SPACES.get(id);
+  if (!sp || sp.kind !== 'land' || ownerOf(state, id) !== null || isBlocked(state, id) || sp.value > maxValue || !nextToMine(state, f, id)) {
+    throw new Error(`first territory: empty, worth ${maxValue} or less, next to one of yours`);
+  }
+}
+
+/** Territories exactly 2 spaces from `base` (not next to it). */
+export function paradropTargets(state, base) {
+  const B = board(state);
+  const near = new Set(B.neighbors(base));
+  const out = new Set();
+  for (const n of near) for (const m of B.neighbors(n)) if (m !== base && !near.has(m) && B.SPACES.get(m).kind === 'land') out.add(m);
+  return [...out];
+}
+
+// Anti-Air / Sub Strike against a declared attack. Against a Drone still waiting on the
+// stack, the removed units come out of the Drone's sacrifice (FAQ).
+function strikeAttackers(state, { params, entry }, label) {
+  const b = state.battle;
+  if (!b) return;
+  const n = Math.min(params.n ?? 2, b.att);
+  b.att -= n;
+  removeUnits(state, b.from, n);
+  const drone = state.stack.find((e) => e.kind === 'drone' && !e.cancelled);
+  if (drone && drone !== entry) drone.params.n = Math.max(0, drone.params.n - n);
+  log(state, `  ${label}: ${n} attacking unit${n === 1 ? '' : 's'} removed`);
+  if (b.att <= 0) { log(state, '  the attack is over'); finishBattle(state); }
+}
+
+// Combat Copter: try every pair of the opponent's dice and ignore the pair that helps most.
+export function bestCopterTargets(b, side) {
+  const p = b.pending;
+  const opp = side === 'att' ? 'def' : 'att';
+  const options = [];
+  p[`${opp}Roll`].forEach((_, i) => { if (!p.ignored[`${opp}Roll`].includes(i)) options.push({ list: `${opp}Roll`, index: i }); });
+  p[`${opp}Special`].forEach((_, i) => { if (!p.ignored[`${opp}Special`].includes(i)) options.push({ list: `${opp}Special`, index: i }); });
+  p.events.forEach((e, i) => { if (e.type === 'special' && e.side === opp && !e.ignored) options.push({ list: 'event', index: i }); });
+  const score = (pick) => {
+    const trial = structuredClone(b);
+    for (const { list, index } of pick) {
+      if (list === 'event') trial.pending.events[index].ignored = true; else trial.pending.ignored[list].push(index);
+    }
+    const r = roundResult(trial);
+    return side === 'att' ? r.defLoss - r.attLoss : r.attLoss - r.defLoss;
+  };
+  if (options.length <= 2) return options;
+  let best = null; let bestScore = -Infinity;
+  for (let i = 0; i < options.length; i++) {
+    for (let j = i + 1; j < options.length; j++) {
+      const s = score([options[i], options[j]]);
+      if (s > bestScore) { bestScore = s; best = [options[i], options[j]]; }
+    }
+  }
+  return best;
+}
+
+// ----- playing, responding, resolving ----------------------------------------
+/** Could anyone answer this stack entry? Intercept from another player; Anti-Air vs a Drone. */
+function someoneCanRespond(state, entry) {
+  for (let p = 0; p < state.players; p++) {
+    if (p === entry.player) continue;
+    const hand = state.cards.hands[p];
+    if (hand.some((c) => c.kind === 'intercept')) return true;
+    if (entry.kind === 'drone' && battleSide(state, p) === 'def' && isLand(state, state.battle.to) && hand.some((c) => c.kind === 'antiAir')) return true;
+  }
+  return false;
+}
+
+function playCard(state, action) {
+  const { player, card: cardId } = action;
+  const held = state.cards.hands[player]?.find((c) => c.id === cardId);
+  if (!held) throw new Error(`player ${player + 1} does not hold that card`);
+  const kind = held.kind;
+  const faction = windowFor(state, kind, player, action.faction);
+  const params = { ...action };
+  delete params.type; delete params.player; delete params.card; delete params.faction;
+  const ctx = { player, faction, kind, card: cardId, params };
+  EFFECTS[kind].check?.(state, ctx);
+  takeFromHand(state, player, cardId);
+  const entry = { card: held, kind, player, faction, params };
+  ctx.entry = entry;
+  log(state, `Player ${player + 1} plays ${CARD_TYPES[kind].name} for ${fname(faction)}`);
+  EFFECTS[kind].onPlay?.(state, ctx);
+  state.stack.push(entry);
+  if (!someoneCanRespond(state, entry)) resolveStack(state);
+}
+
+/** Resolve the whole stack, newest first. An Intercept cancels the card below it. */
+export function resolveStack(state) {
+  while (state.stack.length) {
+    const e = state.stack.pop();
+    if (e.kind === 'intercept') {
+      const target = state.stack.pop();
+      state.cards.discard.push(e.card);
+      if (target) {
+        log(state, `  Intercept cancels ${CARD_TYPES[target.kind].name}`);
+        state.cards.discard.push(target.card);
+        EFFECTS[target.kind].onCancel?.(state, target);
+      }
+      continue;
+    }
+    // Things may have changed while waiting (e.g. Anti-Air ended the attack).
+    const stillValid = !['drone', 'bombard', 'carrierSupport'].includes(e.kind) || state.battle;
+    if (stillValid) EFFECTS[e.kind].apply(state, { ...e, entry: e });
+    if (!e.keep) state.cards.discard.push(e.card);
+  }
+}
+
+export const CARD_HANDLERS = {
+  card: playCard,
+  resolveCard(state) {
+    if (!state.stack.length) throw new Error('no card is waiting');
+    resolveStack(state);
+  },
+  discardForUnit(state, { player, card }) {
+    if (state.phase !== 'mobilize' || state.stack.length) throw new Error('discard for a unit when your faction places units');
+    const f = state.mobilize.order[state.mobilize.index];
+    if (playerOf(state, f) !== player) throw new Error('only the placing faction\'s player');
+    const c = takeFromHand(state, player, card);
+    state.cards.discard.push(c);
+    state.mobilize.remaining += 1;
+    log(state, `Player ${player + 1} discards a card: +1 unit for ${fname(f)}`);
+  },
+  desperate(state, { player, card }) {
+    const side = battleSide(state, player);
+    const b = state.battle;
+    if (!b?.pending || !side) throw new Error('Desperate fighting: after the dice of a round you are fighting are rolled');
+    if (b.pending.silenced && side === 'def') throw new Error('Bombard: the defender rolls no dice this round');
+    const c = takeFromHand(state, player, card);
+    state.cards.discard.push(c);
+    const face = rollSpecial(state);
+    b.pending.events.push({ type: 'special', side, face });
+    log(state, `Player ${player + 1} fights desperately: extra special die (${face})`);
+  },
+};
+
+/**
+ * Cards a player could play right now, with the faction each would be played for.
+ * Only timing is checked; targets are chosen when playing.
+ */
+export function cardOptions(state, player) {
+  const out = [];
+  for (const card of state.cards.hands[player] || []) {
+    try {
+      const faction = windowFor(state, card.kind, player);
+      out.push({ card, kind: card.kind, faction });
+    } catch { /* not now */ }
+  }
+  return out;
+}
+
+/** Can this player discard cards right now (for a unit, or desperate fighting)? */
+export function discardOptions(state, player) {
+  const hand = state.cards.hands[player] || [];
+  if (!hand.length || state.stack.length) return null;
+  if (state.phase === 'mobilize' && playerOf(state, state.mobilize.order[state.mobilize.index]) === player) return 'unit';
+  const side = battleSide(state, player);
+  if (state.battle?.pending && side && !(state.battle.pending.silenced && side === 'def')) return 'desperate';
+  return null;
+}
+
+export { territoriesOf, spacesOf, movable };
