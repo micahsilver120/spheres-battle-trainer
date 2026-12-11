@@ -49,8 +49,8 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
   for (const [a, b, type] of B.links) {
     if (type === 'land' || type === 'wrap') continue;
     const A = pos(a, B.SPACES.get(b)); const Q = pos(b, A);
-    const cls = `lk lk-${type}${hotLink(a, b) ? ' hot' : ''}`;
     const bend = bends[`${a}|${b}`] || bends[`${b}|${a}`];
+    const cls = `lk lk-${bend?.canal ? 'canal' : type}${hotLink(a, b) ? ' hot' : ''}`;
     if (bend?.via) {
       // Routed through open water in straight legs (the Suez link, for one).
       const pts = [A, ...bend.via, Q];
@@ -67,7 +67,7 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
       links += `<line class="${cls}" x1="${p.x.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${shore.x}" y2="${shore.y}"/>`;
       continue;
     }
-    if (bend) {
+    if (bend && bend.x !== undefined) {
       const p = edgeTrim(A, bend, A.r || 0);
       const q = edgeTrim(Q, bend, Q.r || 0);
       links += `<path class="${cls}" d="M${p.x.toFixed(1)},${p.y.toFixed(1)} Q${bend.x},${bend.y} ${q.x.toFixed(1)},${q.y.toFixed(1)}"/>`;
@@ -114,7 +114,8 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
     for (const t of B.territories) {
       const f = owner(t.id);
       if (f === undefined || f === null) continue;
-      tints += `<path class="owner-tint" d="${t.d}" style="stroke:${palette[f].color}"/>`;
+      // A thin black edge on each side keeps the outline visible on land of the same colour.
+      tints += `<path class="owner-edge" d="${t.d}"/><path class="owner-tint" d="${t.d}" style="stroke:${palette[f].color}"/>`;
     }
   }
 

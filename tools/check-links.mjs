@@ -27,8 +27,8 @@ function inside([x, y], poly) {
   return c;
 }
 
-// The Mediterranean–Arabian Sea link is the Suez canal: it may cross Egypt.
-const CANAL = { 'emed|arab': ['egy', 'egypt'] };
+// Links allowed to cross extra land (none now: Suez runs through the strait by Egypt).
+const CANAL = {};
 
 // Hand-placed routes win over computed ones, and are checked the same way.
 // Original board: the lane round Japan to the A circle; Suez through the Red Sea; the
@@ -36,8 +36,9 @@ const CANAL = { 'emed|arab': ['egy', 'egypt'] };
 const MANUAL = {
   original: {
     'npac|phil': { x: 1062, y: 238 },
-    'emed|arab': { via: [{ x: 612, y: 250 }, { x: 634, y: 260 }, { x: 648, y: 285 }, { x: 656, y: 318 }, { x: 700, y: 328 }] },
-    'emed|egy': { via: [{ x: 612, y: 250 }, { x: 636, y: 262 }] },
+    // The Suez canal: through the gap between Libya and the Levant, past Egypt's north-east
+    // corner, down the Red Sea. Drawn in its own style so it reads as a canal.
+    'emed|arab': { canal: true, via: [{ x: 622, y: 250 }, { x: 632, y: 266 }, { x: 645, y: 285 }, { x: 656, y: 318 }, { x: 700, y: 328 }] },
     'phil|kor': { via: [{ x: 976, y: 224 }, { x: 968, y: 206 }] },
   },
   updated: { 'npac|phil': { x: 1990, y: 560 } },
@@ -164,6 +165,9 @@ function check(B) {
 const out = {};
 for (const { id } of BOARD_LIST) {
   const { bends, report } = check(getBoard(id));
+  // Suez is drawn as a canal on every board.
+  const suez = Object.keys(bends).find((k) => k === 'emed|arab' || k === 'arab|emed') || 'emed|arab';
+  bends[suez] = { ...(bends[suez] || {}), canal: true };
   out[id] = bends;
   console.log(report.join('\n') || `${id}: no line crosses land`);
 }

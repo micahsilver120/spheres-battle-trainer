@@ -38,22 +38,23 @@ export const LINK_BENDS = {
       "y": 187
     },
     "emed|arab": {
+      "canal": true,
       "via": [
         {
-          "x": 604,
-          "y": 225
+          "x": 622,
+          "y": 250
         },
         {
           "x": 632,
-          "y": 259
+          "y": 266
         },
         {
-          "x": 648,
+          "x": 645,
           "y": 285
         },
         {
-          "x": 644,
-          "y": 317
+          "x": 657,
+          "y": 319
         },
         {
           "x": 700,
@@ -88,18 +89,6 @@ export const LINK_BENDS = {
     "wmed|fra": {
       "x": 490,
       "y": 193
-    },
-    "emed|egy": {
-      "via": [
-        {
-          "x": 597,
-          "y": 209
-        },
-        {
-          "x": 632,
-          "y": 261
-        }
-      ]
     },
     "bengal|del": {
       "x": 830,
@@ -160,8 +149,17 @@ export const LINK_BENDS = {
       "y": 1219
     },
     "emed|arab": {
-      "x": 1068,
-      "y": 810
+      "via": [
+        {
+          "x": 1179,
+          "y": 759
+        },
+        {
+          "x": 1189,
+          "y": 769
+        }
+      ],
+      "canal": true
     },
     "arab|bengal": {
       "x": 1446,
