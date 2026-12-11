@@ -24,16 +24,14 @@ test('grouping: each group sums to 6 or more, max number of groups', () => {
   assert.equal(new Set(groups.flat()).size, groups.flat().length, 'groups are disjoint');
 });
 
-test('grouping: exact-6 mode', () => {
-  assert.equal(bestGrouping([5, 5], 'exact').kills, 0);
-  assert.equal(bestGrouping([5, 5], 'atLeast').kills, 1);
-  assert.equal(bestGrouping([4, 2, 3, 3, 6], 'exact').kills, 3);
+test('grouping: a group kills when it sums to 6 or more', () => {
+  assert.equal(bestGrouping([5, 5]).kills, 1);
+  assert.equal(bestGrouping([5, 1]).kills, 1);
+  assert.equal(bestGrouping([2, 3]).kills, 0);
 });
 
 test('kill distributions sum to 1 and match hand values', () => {
-  for (const mode of ['atLeast', 'exact']) {
-    for (let n = 1; n <= 5; n++) near(sum(killDistribution(n, mode)), 1, 1e-12, `n=${n} ${mode}`);
-  }
+  for (let n = 1; n <= 5; n++) near(sum(killDistribution(n)), 1, 1e-12, `n=${n}`);
   near(killDistribution(1)[1], 1 / 6, 1e-12, '1 die kills on a 6');
   near(killDistribution(2)[1], 25 / 36, 1e-12, '2 dice: one group'); // 26 rolls sum to 6+, minus double six
   near(killDistribution(2)[2], 1 / 36, 1e-12, '2 dice: double six');
@@ -103,7 +101,6 @@ test('config changes the odds in the expected direction', () => {
   const base = odds(10, 7, { specialDice: 1 }).attWin;
   assert.ok(odds(10, 7, { specialDice: 0 }).attWin > base, 'fewer special dice helps attacker');
   assert.ok(odds(10, 7, { specialDice: 2 }).attWin < base, 'more special dice hurts attacker');
-  assert.ok(odds(10, 7, { mode: 'exact' }).attWin !== base, 'exact mode differs');
 });
 
 test('attackers needed is the smallest count reaching the target', () => {

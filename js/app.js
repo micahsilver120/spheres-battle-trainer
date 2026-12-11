@@ -47,7 +47,7 @@ function syncSettings() {
     for (const b of group.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.value === current));
   }
   const r = state.rules;
-  settingsBtn.textContent = `Rules: ${r.mode === 'exact' ? '=6' : '6+'} · ${r.specialDice} special`;
+  settingsBtn.textContent = `Rules: ${r.specialDice} special ${r.specialDice === 1 ? 'die' : 'dice'}`;
 }
 
 settings.addEventListener('click', (e) => {
