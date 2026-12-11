@@ -34,6 +34,18 @@ Work goes top to bottom. Each item is committed on its own.
 - [ ] Save and load several games; replay a game from its seed and moves (the current game already survives a reload)
 - [ ] Your feedback after playing a hotseat game
 
+## Next session (requested 2026-12-11), in this order
+
+1. Hotseat fixes (both boards)
+   - [ ] Start-location draft: add a "pass the device" screen between players so the next player can't see what was picked
+   - [ ] Turn deck display: show only cards left and cards drawn, not how many each faction has left
+   - [ ] Information settings at setup, each on/off, for practice vs real games: attack odds (done), turn cards per faction, other players' hand sizes, opponents' production / mobilization numbers, score table, others as they come up
+   - [ ] Production tracker view drawn like the printed board tracker (regional production 1–49 → units, spheres + capital cities rows, oil barrels 0–7 → 2–9 turn cards), with each faction's marker on it; keep the score table too for quick glance. The engine's numbers already match the tracker (production → floor(p/3)+1, max 17; turn cards = 2 + oil)
+   - [ ] Check every sea-zone connection line on both boards; any line crossing land gets curved around it (like the Japan bend)
+2. [ ] AI opponent to practice against (rule-based first, using the exact odds)
+3. [ ] AI vs AI games for playtesting and balance reports
+4. [ ] Online play on separate devices with a room code (later, quality of life)
+
 ## Special cards (last step before AI training)
 
 72 cards, 34 kinds. Images are saved locally in `../soi-assets/` (not in this public repo).
