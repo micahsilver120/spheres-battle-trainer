@@ -16,11 +16,12 @@ const saved = load();
 export const state = {
   rules: { ...DEFAULT_RULES, ...(saved.rules || {}) },
   training: { attempts: 0, hits: 0, close: 0, streak: 0, best: 0, ...(saved.training || {}) },
-  map: saved.map || null, // { troops: {id: n}, owner: {id: playerIndex} }
+  map: saved.map || null, // Map tab sandbox: units and owners per board
+  game: saved.game || null, // Game tab: hotseat game in progress
 };
 
 export function save() {
-  localStorage.setItem(KEY, JSON.stringify({ rules: state.rules, training: state.training, map: state.map }));
+  localStorage.setItem(KEY, JSON.stringify({ rules: state.rules, training: state.training, map: state.map, game: state.game }));
 }
 
 const listeners = new Map();

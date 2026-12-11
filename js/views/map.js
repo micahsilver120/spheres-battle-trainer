@@ -5,7 +5,8 @@ import { createSolver } from '../combat.js';
 import { getBoard } from '../board.js';
 import { BOARD_LIST, DEFAULT_BOARD } from '../boards/index.js';
 import { FACTIONS } from '../factions.js';
-import { SYMBOL_DEFS, icon, territoryLabel, unitBadge } from './map-symbols.js';
+import { icon } from './map-symbols.js';
+import { boardSvg } from './board-svg.js';
 import { state, save, on, emit } from '../store.js';
 import { esc, pct, num1, clamp } from '../ui.js';
 
@@ -21,8 +22,6 @@ export function createMapView(root) {
   let B = getBoard(m.board);
   // Units and owners are kept separately for each board.
   const cur = () => (m.byBoard[B.id] ??= { units: {}, owner: {} });
-  // Label sizes are tuned for the original board's 950-unit-wide drawing.
-  const k = () => B.viewBox.w / 950;
   let selected = null;
   let attackFrom = null;
   let target = null;
@@ -37,85 +36,11 @@ export function createMapView(root) {
   // Units able to fight: a territory must keep 1 behind, a sea zone can be emptied.
   const eligible = (id) => (B.SPACES.get(id).kind === 'land' ? units(id) - 1 : units(id));
 
-  // ----- SVG ---------------------------------------------------------------
-  // Where can the selected attacker go? Adjacent spaces held by someone else.
+  // Where can the selected attacker go? Adjacent spaces.
   const canTarget = (id) => attackFrom && id !== attackFrom && B.adjacent(attackFrom, id);
-
-  // Draw links between space centres. The North Pacific appears on both edges,
-  // so use whichever of its two circles is closer.
-  function pos(id, toward) {
-    const sp = B.SPACES.get(id);
-    if (!sp.alt) return sp;
-    const d1 = (sp.x - toward.x) ** 2 + (sp.y - toward.y) ** 2;
-    const d2 = (sp.alt.x - toward.x) ** 2 + (sp.alt.y - toward.y) ** 2;
-    return d2 < d1 ? sp.alt : sp;
-  }
-  function edgeTrim(p, q, r) {
-    const dx = q.x - p.x; const dy = q.y - p.y; const L = Math.hypot(dx, dy) || 1;
-    return { x: p.x + (dx / L) * r, y: p.y + (dy / L) * r };
-  }
-  function linksSvg() {
-    let out = '';
-    for (const [a, b, type] of B.links) {
-      if (type === 'land' || type === 'wrap') continue;
-      const A = pos(a, B.SPACES.get(b)); const Q = pos(b, A);
-      const p = edgeTrim(A, Q, A.r || 0);
-      const q = edgeTrim(Q, A, Q.r || 0);
-      const hot = attackFrom && ((a === attackFrom && canTarget(b)) || (b === attackFrom && canTarget(a)));
-      out += `<line class="lk lk-${type}${hot ? ' hot' : ''}" x1="${p.x.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${q.x.toFixed(1)}" y2="${q.y.toFixed(1)}"/>`;
-    }
-    return out;
-  }
-
-  function landSvg() {
-    return B.territories.map((t) => {
-      const cls = ['land'];
-      if (t.id === selected) cls.push('sel');
-      if (t.id === attackFrom) cls.push('from');
-      if (t.id === target) cls.push('target');
-      if (canTarget(t.id)) cls.push('reach');
-      return `<path class="${cls.join(' ')}" data-id="${t.id}" d="${t.d}" fill="${B.SPHERE_BY_ID[t.sphere].color}"/>`;
-    }).join('');
-  }
-
-  function seaSvg() {
-    return B.seas.map((s) => {
-      const cls = ['seazone'];
-      if (s.id === selected) cls.push('sel');
-      if (s.id === attackFrom) cls.push('from');
-      if (s.id === target) cls.push('target');
-      if (canTarget(s.id)) cls.push('reach');
-      const circles = [s, ...(s.alt ? [s.alt] : [])];
-      return `<g class="${cls.join(' ')}" data-id="${s.id}">
-        ${circles.map((c) => `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" class="sea-ring"/>
-        ${s.wrap ? `<text class="wrap" x="${c.x}" y="${c.y - c.r - 3 * k()}" style="font-size:${(9 * k()).toFixed(1)}px">${s.wrap}</text>` : ''}`).join('')}
-      </g>`;
-    }).join('');
-  }
-
-  function labelsSvg() {
-    let out = '';
-    for (const t of B.territories) {
-      const n = units(t.id);
-      const badge = n ? unitBadge(n, FACTIONS[cur().owner[t.id]]) : '';
-      out += `<g class="tlabel" transform="translate(${t.x},${t.y}) scale(${k()})">${territoryLabel(t, badge)}</g>`;
-    }
-    for (const s of B.seas) {
-      const n = units(s.id);
-      if (!n) continue;
-      for (const c of [s, ...(s.alt ? [s.alt] : [])]) {
-        out += `<g transform="translate(${c.x},${c.y}) scale(${k()})">${unitBadge(n, FACTIONS[cur().owner[s.id]])}</g>`;
-      }
-    }
-    return out;
-  }
-
-  function arrowSvg() {
-    if (!attackFrom || !target) return '';
-    const a = B.SPACES.get(attackFrom);
-    const b = B.SPACES.get(target);
-    return `<line class="arrow" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" marker-end="url(#arrowhead)"/>`;
-  }
+  const spaceClasses = (id) => [
+    id === selected && 'sel', id === attackFrom && 'from', id === target && 'target', canTarget(id) && 'reach',
+  ].filter(Boolean);
 
   // ----- panels --------------------------------------------------------------
   const cancelBtn = () => '<button class="btn" data-act="cancel-attack">Cancel</button>';
@@ -214,17 +139,11 @@ export function createMapView(root) {
         <div class="seg seg-small">${ZOOMS.map((z, i) => `<button role="radio" aria-checked="${i === (m.zoom || 0)}" data-act="zoom" data-z="${i}">${z}×</button>`).join('')}</div>
       </div>
       <div class="map-wrap">
-        <svg class="board" style="width:max(100%, ${Math.round(900 * zoom)}px)" viewBox="${B.viewBox.x} ${B.viewBox.y} ${B.viewBox.w} ${B.viewBox.h}" role="group" aria-label="Board map">
-          <defs>${SYMBOL_DEFS}<marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
-            <path d="M0,0L10,5L0,10z" fill="#fff"/></marker></defs>
-          <rect x="${B.viewBox.x}" y="${B.viewBox.y}" width="${B.viewBox.w}" height="${B.viewBox.h}" class="ocean"/>
-          <g class="links">${linksSvg()}</g>
-          <path class="neutral" d="${B.neutralPath}"/>
-          <g class="lands">${landSvg()}</g>
-          ${seaSvg()}
-          ${arrowSvg()}
-          <g class="labels">${labelsSvg()}</g>
-        </svg>
+        ${boardSvg(B, {
+          units, owner: (id) => cur().owner[id], classes: spaceClasses, zoom,
+          hotLink: (a, b) => Boolean(attackFrom && ((a === attackFrom && canTarget(b)) || (b === attackFrom && canTarget(a)))),
+          arrow: attackFrom && target ? { from: attackFrom, to: target } : null,
+        })}
       </div>
       ${spacePanel()}
       <div class="map-tools"><button class="link" data-act="clear">Clear all units and owners</button></div>`;

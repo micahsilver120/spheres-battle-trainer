@@ -17,7 +17,7 @@ export const SYMBOL_DEFS = `
 
 // Small inline icon for text (legend, info panel).
 export const icon = (name, size = 16) =>
-  `<svg class="inline-sym" width="${size}" height="${size}" viewBox="-10 -10 20 20" aria-hidden="true"><use href="#sym-${name}"/></svg>`;
+  `<svg class="inline-sym" width="${size}" height="${size}" viewBox="-10 -10 20 20" aria-hidden="true"><use href="#sym-${name}" x="-10" y="-10" width="20" height="20"/></svg>`;
 
 const NUM = 21; // production number size, in original-board units
 const SYM = 12; // oil / compass symbol size

@@ -4,12 +4,14 @@ import { createBattleView } from './views/battle.js';
 import { createHeatmapView } from './views/heatmap.js';
 import { createTableView } from './views/table.js';
 import { createMapView } from './views/map.js';
+import { createGameView } from './views/game.js';
 
 const $ = (sel) => document.querySelector(sel);
 
 // ----- tabs ----------------------------------------------------------------
 const views = {
   battle: $('#view-battle'),
+  game: $('#view-game'),
   map: $('#view-map'),
   heat: $('#view-heat'),
   table: $('#view-table'),
@@ -60,6 +62,7 @@ syncSettings();
 // ----- views -----------------------------------------------------------------
 const battle = createBattleView(views.battle);
 createMapView(views.map);
+createGameView(views.game);
 createHeatmapView(views.heat);
 createTableView(views.table);
 

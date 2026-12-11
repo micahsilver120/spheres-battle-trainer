@@ -67,13 +67,13 @@ main:has(#view-map:not([hidden])) { max-width: 1100px; }
 
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   height: calc(var(--tabs-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: rgba(24, 27, 32, .97);
   border-top: 1px solid var(--line);
 }
-.tabs button { background: none; border: 0; font-size: 14px; color: var(--muted); border-top: 3px solid transparent; }
+.tabs button { background: none; border: 0; font-size: 13px; padding: 0 2px; color: var(--muted); border-top: 3px solid transparent; }
 .tabs button[aria-current="page"] { color: var(--text); border-top-color: var(--accent); font-weight: 600; }
 
 /* ----- buttons ----- */
@@ -257,3 +257,36 @@ main:has(#view-map:not([hidden])) { max-width: 1100px; }
 .labels .cap text { fill: #fff; font-weight: 800; text-anchor: start; }
 .inline-sym { vertical-align: -3px; }
 .cap-chip { display: inline-flex; align-items: center; gap: 3px; background: #0b0b0b; color: #fff; font-weight: 800; font-size: 11px; padding: 1px 5px; border-radius: 4px; border: 1px solid #555; }
+
+/* ----- game (hotseat) ----- */
+.owner-tint { fill: none; stroke-width: 3; stroke-opacity: .95; stroke-linejoin: round; pointer-events: none; vector-effect: non-scaling-stroke; }
+.land.mine { stroke: #fff; stroke-width: 1.6; }
+.land.reach-move { filter: brightness(1.2); stroke: #5be37a; stroke-width: 2.6; }
+.land.reach-attack { filter: brightness(1.1); stroke: #ff5a4a; stroke-width: 2.8; }
+.land.reach-annex { stroke: #ffd23a; stroke-width: 2.6; }
+.seazone.reach-move .sea-ring { stroke: #5be37a; stroke-dasharray: none; stroke-width: 2.6; }
+.seazone.reach-attack .sea-ring { stroke: #ff5a4a; stroke-dasharray: none; stroke-width: 2.6; }
+.seazone.mine .sea-ring { stroke: #fff; stroke-dasharray: none; }
+.k-move { color: #5be37a; font-weight: 700; } .k-attack { color: #ff5a4a; font-weight: 700; } .k-annex { color: #ffd23a; font-weight: 700; }
+.gamebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.turnbar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 999px; background: var(--panel); box-shadow: inset 0 0 0 2px var(--c); font-size: 15px; }
+.tb-player { color: var(--muted); font-size: 13px; }
+.fchip { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 1px solid #000; margin-right: 4px; vertical-align: -1px; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
+.startcards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+.startcard { display: grid; gap: 4px; text-align: left; padding: 12px; border-radius: 12px; border: 2px solid var(--c); background: var(--panel-2); color: inherit; }
+.sc-cap { font-weight: 800; font-size: 17px; } .sc-sph { color: var(--c); font-weight: 700; }
+.row-r { display: flex; align-items: center; gap: 8px; }
+.btn-small { padding: 4px 10px; font-size: 13px; margin-right: auto; }
+.counts { display: flex; gap: 18px; font-size: 15px; margin: 6px 0; }
+.lastround { margin: 8px 0; font-size: 14px; display: grid; gap: 4px; }
+.die { display: inline-block; min-width: 20px; padding: 1px 4px; margin: 0 2px; text-align: center; border-radius: 4px; background: #eee; color: #111; font-weight: 800; font-size: 13px; }
+.die-s { background: #3a3f4a; color: #fff; }
+.scoretable { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.scoretable th, .scoretable td { padding: 5px 4px; border-bottom: 1px solid var(--line); text-align: center; }
+.scoretable tbody th { text-align: left; white-space: nowrap; }
+.scoretable tr.now { background: rgba(255,255,255,.06); }
+.scoretable tr.out { opacity: .45; }
+details.panel summary { font-weight: 700; cursor: pointer; }
+.panel.error { color: #ffb3a8; box-shadow: inset 0 0 0 1px #ff5a4a; }
+.done { opacity: .5; } .now { font-weight: 800; }
+.legend-line { max-width: 640px; }
