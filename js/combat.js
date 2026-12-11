@@ -261,17 +261,18 @@ export function rollRound(a, d, { rules = DEFAULT_RULES, attDice, rng = Math.ran
   let a2 = a - res.attLoss;
   let d2 = d - res.defLoss;
   let winner = null;
+  let bothWiped = false;
   if (d2 === 0 && a2 > 0) winner = 'attacker';
   else if (a2 === 0) {
     winner = 'defender';
-    if (d2 === 0) d2 = 1; // both wiped out: defender wins and keeps 1 troop
+    if (d2 === 0) { d2 = 1; bothWiped = true; } // both wiped out: defender wins and keeps 1 troop
   }
   return {
     attDice: k, defDice: j, attRoll, defRoll, special,
     attGroups: att.groups, defGroups: def.groups,
     attKills: att.kills, defKills: def.kills, cancels, adds,
     attLoss: res.attLoss, defLoss: res.defLoss,
-    a: a2, d: d2, winner,
+    a: a2, d: d2, winner, bothWiped,
   };
 }
 

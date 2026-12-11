@@ -140,4 +140,5 @@ test('rollRound: committing fewer dice and both-wiped rule', () => {
   const both = rollRound(1, 1, { rng: () => 0.99 }); // 6 vs 6, both lose their only troop
   assert.equal(both.winner, 'defender');
   assert.equal(both.d, 1, 'defender keeps 1 troop');
+  assert.equal(both.bothWiped, true);
 });
