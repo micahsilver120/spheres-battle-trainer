@@ -407,7 +407,7 @@ export function createGameView(root) {
       ${panel}
       ${g ? scorePanel() + logPanel() : ''}
       ${g ? `<div class="map-tools"><button class="link" data-act="new">Abandon this game and start a new one</button></div>` : ''}
-      <p class="fine legend-line">${icon('oil')} oil (extra turn card) · ${icon('poi')} point of interest (special card) · ★ capital (start-location card). Coloured outlines show who holds a territory. Pink edge tabs: A is one sea zone shown at both edges; B and C are sea lanes joining the matching letter on the other edge.</p>`;
+      <p class="fine legend-line">${icon('oil')} oil (extra turn card) · ${icon('poi')} point of interest (special card) · ★ capital (start-location card). Coloured outlines show who holds a territory. A is one sea zone, drawn as a half circle on each edge; B and C tabs are sea lanes joining the matching letter on the other edge.</p>`;
   }
 
   // ----- events ------------------------------------------------------------------

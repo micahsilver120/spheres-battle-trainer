@@ -301,3 +301,5 @@ details.panel summary { font-weight: 700; cursor: pointer; }
 .wrap-tab text { fill: #f0a8e8; font-weight: 900; text-anchor: middle; }
 .wrap-tab.same text { fill: #1b1e24; }
 .wt-arrow { fill: none; stroke: #f0a8e8; stroke-width: 1.4; vector-effect: non-scaling-stroke; display: none; }
+.sea-edge { fill: rgba(240,168,232,.10); stroke: #f0a8e8; stroke-dasharray: none; stroke-width: 2.4; }
+.wrap-a { fill: #f0a8e8; }

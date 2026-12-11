@@ -19,7 +19,8 @@ Work goes top to bottom. Each item is committed on its own.
 - [x] Smoother borders on both boards (Congo and other complex borders)
 - [x] Updated board (from the PDF): 79 territories, 20 spheres, 25 sea zones, links
 - [x] Board choice: original by default, updated as an option (Map tab now; game setup next)
-- [x] Edge connectors: A is one sea zone on both edges; B and C are lanes around the board
+- [x] Edge connectors: A is one sea zone (half circle on each edge); B and C are lanes around the board
+- [x] Confirmed: the "3 + oil" Urals territory touches Ukraine and Turkey
 - [x] Original board: Black Sea and Caspian Sea are open water; Ukraine–Turkey only by strait
 - [ ] Your review of both boards (names, values, oil, compass, capitals, links) and my fixes
 
@@ -82,6 +83,10 @@ Card counts read from the sheets:
 4. **Attacking.** When is attacking worth it? Attacking should be hard, but it should pay off often
    enough that players want to do it. Measure the cost of attacks (units lost, odds) against the
    gains (production, spheres, capitals, cards) and whether games stall when nobody attacks.
+5. **Space strength.** How valuable is each territory and sea zone (how often it is held by
+   winners, fought over, or used as a route)? Find small adjustments only, since the board should
+   already be close to balanced: production up or down by 1, or adding or removing an oil field or
+   a point of interest.
 
 ### Tools
 
@@ -90,5 +95,6 @@ Card counts read from the sheets:
 - [ ] Reports: how often each sphere is taken, average game length, card impact
 - [ ] Reports: strategy profile of winners (attacks per turn, sea moves, sphere timing, cards held)
 - [ ] Reports: card power and situational scores, attack cost vs reward by situation
+- [ ] Reports: value of each space, with suggested production / oil / point-of-interest tweaks
 - [ ] Compare the original and updated boards
 - [ ] Try rule changes (production table, turn deck, special dice) and compare results

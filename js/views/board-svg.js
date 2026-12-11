@@ -2,6 +2,13 @@
 import { FACTIONS } from '../factions.js';
 import { SYMBOL_DEFS, territoryLabel, unitBadge } from './map-symbols.js';
 
+// Control points for lanes that would otherwise run under land, by board.
+const LINK_BENDS = {
+  // North Pacific (A, right edge) to Philippine Sea: run east of Japan, not under Tokyo.
+  original: { 'npac|phil': { x: 1062, y: 238 } },
+  updated: { 'npac|phil': { x: 1990, y: 560 } },
+};
+
 /**
  * @param {object} B        board from getBoard()
  * @param {object} o
@@ -17,39 +24,57 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
   // Label sizes are tuned for the original board's 950-unit-wide drawing.
   const k = B.viewBox.w / 950;
 
-  // The North Pacific appears on both edges: use whichever circle is nearer.
+  const vbx = B.viewBox;
+  // Sea zone A (the North Pacific) is one space shown as a half circle on each edge of the
+  // board. Every other sea zone is one circle.
+  function circlesOf(sp) {
+    if (!sp.alt) return [sp];
+    const r = Math.max(sp.r, sp.alt.r) * 1.25;
+    return [
+      { x: vbx.x, y: sp.y, r, edge: 'left' },
+      { x: vbx.x + vbx.w, y: sp.alt.y, r, edge: 'right' },
+    ];
+  }
+  // Use whichever of a space's circles is nearer the other end of a link.
   function pos(id, toward) {
-    const sp = B.SPACES.get(id);
-    if (!sp.alt) return sp;
-    const d1 = (sp.x - toward.x) ** 2 + (sp.y - toward.y) ** 2;
-    const d2 = (sp.alt.x - toward.x) ** 2 + (sp.alt.y - toward.y) ** 2;
-    return d2 < d1 ? sp.alt : sp;
+    const cs = circlesOf(B.SPACES.get(id));
+    if (cs.length === 1) return cs[0];
+    return cs.reduce((best, c) => (((c.x - toward.x) ** 2 + (c.y - toward.y) ** 2) < ((best.x - toward.x) ** 2 + (best.y - toward.y) ** 2) ? c : best));
   }
   function edgeTrim(p, q, r) {
     const dx = q.x - p.x; const dy = q.y - p.y; const L = Math.hypot(dx, dy) || 1;
     return { x: p.x + (dx / L) * r, y: p.y + (dy / L) * r };
   }
 
+  // Some lanes would run under land; they bend round it through a control point.
+  const bends = LINK_BENDS[B.id] || {};
   let links = '';
   for (const [a, b, type] of B.links) {
     if (type === 'land' || type === 'wrap') continue;
     const A = pos(a, B.SPACES.get(b)); const Q = pos(b, A);
+    const cls = `lk lk-${type}${hotLink(a, b) ? ' hot' : ''}`;
+    const bend = bends[`${a}|${b}`] || bends[`${b}|${a}`];
+    if (bend) {
+      const p = edgeTrim(A, bend, A.r || 0);
+      const q = edgeTrim(Q, bend, Q.r || 0);
+      links += `<path class="${cls}" d="M${p.x.toFixed(1)},${p.y.toFixed(1)} Q${bend.x},${bend.y} ${q.x.toFixed(1)},${q.y.toFixed(1)}"/>`;
+      continue;
+    }
     const p = edgeTrim(A, Q, A.r || 0);
     const q = edgeTrim(Q, A, Q.r || 0);
-    links += `<line class="lk lk-${type}${hotLink(a, b) ? ' hot' : ''}" x1="${p.x.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${q.x.toFixed(1)}" y2="${q.y.toFixed(1)}"/>`;
+    links += `<line class="${cls}" x1="${p.x.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${q.x.toFixed(1)}" y2="${q.y.toFixed(1)}"/>`;
   }
 
   // Edge connectors. A is one sea zone drawn at both edges; B and C are sea lanes that leave
   // one edge and come back in at the other, joining two different zones.
-  const vbx = B.viewBox;
   let wrapLines = '';
   let wrapTabs = '';
   const partner = {};
   for (const [a, b, type] of B.links) if (type === 'wrap') { partner[a] = b; partner[b] = a; }
   for (const s of B.seas) {
-    if (!s.wrap) continue;
-    const same = Boolean(s.alt);
-    for (const c of [s, ...(s.alt ? [s.alt] : [])]) {
+    if (!s.wrap || s.alt) continue; // A is drawn as the edge half circles themselves
+    const same = false;
+    for (const c of [s]) {
       const left = c.x < vbx.x + vbx.w / 2;
       const ex = left ? vbx.x : vbx.x + vbx.w;
       const sx = c.x + (left ? -c.r : c.r);
@@ -82,10 +107,16 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
 
   const seas = B.seas.map((s) => {
     const cls = ['seazone', ...classes(s.id)];
-    const circles = [s, ...(s.alt ? [s.alt] : [])];
     return `<g class="${cls.join(' ')}" data-id="${s.id}">
-      ${circles.map((c) => `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" class="sea-ring"/>
-      ${s.wrap ? `<text class="wrap" x="${c.x}" y="${c.y - c.r - 3 * k}" style="font-size:${(9 * k).toFixed(1)}px">${s.wrap}</text>` : ''}`).join('')}
+      ${circlesOf(s).map((c) => {
+        if (c.edge) {
+          const inX = c.x + (c.edge === 'left' ? c.r * 0.55 : -c.r * 0.55);
+          return `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" class="sea-ring sea-edge"/>
+            <text class="wrap wrap-a" x="${inX}" y="${c.y - c.r * 0.45}" style="font-size:${(14 * k).toFixed(1)}px">${s.wrap}</text>`;
+        }
+        return `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" class="sea-ring"/>
+          ${s.wrap ? `<text class="wrap" x="${c.x}" y="${c.y - c.r - 3 * k}" style="font-size:${(9 * k).toFixed(1)}px">${s.wrap}</text>` : ''}`;
+      }).join('')}
     </g>`;
   }).join('');
 
@@ -98,14 +129,15 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
   for (const s of B.seas) {
     const n = units(s.id);
     if (!n) continue;
-    for (const c of [s, ...(s.alt ? [s.alt] : [])]) {
-      labels += `<g transform="translate(${c.x},${c.y}) scale(${k})">${unitBadge(n, FACTIONS[owner(s.id)])}</g>`;
+    for (const c of circlesOf(s)) {
+      const bx = c.edge ? c.x + (c.edge === 'left' ? c.r * 0.5 : -c.r * 0.5) : c.x;
+      labels += `<g transform="translate(${bx},${c.y}) scale(${k})">${unitBadge(n, FACTIONS[owner(s.id)])}</g>`;
     }
   }
 
   let arrowSvg = '';
   if (arrow && arrow.from && arrow.to) {
-    const a = B.SPACES.get(arrow.from);
+    const a = pos(arrow.from, B.SPACES.get(arrow.to));
     const b = pos(arrow.to, a);
     arrowSvg = `<line class="arrow" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" marker-end="url(#arrowhead)"/>`;
   }

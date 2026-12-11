@@ -92,7 +92,7 @@ export function createMapView(root) {
         <p class="fine">Number = regional production (or units, in a faction-coloured badge).
         ${icon('oil')} oil field · ${icon('poi')} point of interest (draw a card) · <span class="cap-chip">${icon('star', 11)} CAPITAL</span> capital city. Grey land is neutral and can't be entered.
         Blue dotted lines join a sea zone to its coasts, white dashed lines join sea zones, orange lines are straits.
-        The board wraps around: a solid pink <b>A</b> tab is one sea zone shown at both edges; an outlined <b>B</b> or <b>C</b> tab is a sea lane that leaves one edge and joins the zone with the same letter at the other edge.</p></div>`;
+        The board wraps around: <b>A</b> is one sea zone, drawn as a pink half circle on each edge. An outlined <b>B</b> or <b>C</b> tab is a sea lane that leaves one edge and joins the zone with the same letter on the other edge.</p></div>`;
     }
     const sp = B.SPACES.get(selected);
     const n = units(sp.id);
