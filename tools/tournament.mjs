@@ -129,11 +129,12 @@ export function writeReport(games) {
   lines.push('# AI strength tournament', '');
   lines.push(`${games.length} games so far (${totalHours.toFixed(1)} hours of computer time), original board. 5-player games count half in the combined numbers.`, '');
   lines.push('Levels: **Easy**, **Medium** and **Hard** are the search AI with more simulated games per decision. **Rules** is the plain rule AI, kept only as a fixed baseline to measure against.', '');
-  lines.push('## Head-to-head rating (wins only)', '', 'Used to check the 2-in-3 target. On the chess Elo scale, with Easy at 1000. A gap of 120 means the stronger one wins 2 games in 3 head to head; 240 means 4 in 5.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
+  const TARGET = { rules: '', low: 1000, medium: 1120, high: 1240 };
+  lines.push('## Level rating (finishing places, Plackett-Luce): the official yardstick', '', 'The levels are judged on this rating. It uses every finishing place, not just wins; the same system player profiles use, and the rating shown on the Game page. Easy = 1000. Targets: Medium 1120 and Hard 1240 (a 120 gap is 2 games in 3; Hard vs Easy, 240, is 4 in 5).', '', '| Level | Rating | Target | Off by | Uncertainty (±) | Seats played |', '|---|---:|---:|---:|---:|---:|');
+  for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${plElo[a]} | ${TARGET[a]} | ${TARGET[a] === '' || a === 'low' ? '' : (plElo[a] - TARGET[a] > 0 ? '+' : '') + (plElo[a] - TARGET[a])} | ${Math.round(2 * pl[a].sigma * 400 / (Math.LN10 * Math.SQRT2 * (25 / 6)))} | ${pl[a].games || 0} |`);
+  lines.push('', '## Head-to-head rating (wins only), tracked for information', '', 'Not used to judge the levels, but kept because it shows who actually wins. Chess Elo scale, Easy at 1000.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
   for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${elo[a]} | ${a === 'low' ? '' : pct(predicted(a, 'low'))} | ${a === 'medium' ? '' : pct(predicted(a, 'medium'))} | ${a === 'high' ? '' : pct(predicted(a, 'high'))} |`);
-  lines.push('', '## Rating from finishing places (Plackett-Luce)', '', 'Uses every finishing place, not just wins; the same system player profiles will use. Easy = 1000. This is the rating shown on the Game page.', '', '| Level | Rating | Uncertainty (±) | Seats played |', '|---|---:|---:|---:|');
-  for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${plElo[a]} | ${Math.round(2 * pl[a].sigma * 400 / (Math.LN10 * Math.SQRT2 * (25 / 6)))} | ${pl[a].games || 0} |`);
-  lines.push('', 'Target: Medium beats Easy 2 games in 3, Hard beats Medium 2 in 3 (so Hard beats Easy about 4 in 5).', '');
+  lines.push('');
   const table = (title, m, note) => {
     lines.push(`## ${title}`, '', note, '', `| Row beats column | ${LEVEL_IDS.map((l) => LEVEL_NAMES[l]).join(' | ')} |`, `|---|${LEVEL_IDS.map(() => '---:').join('|')}|`);
     for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${LEVEL_IDS.map((b) => (a === b ? '' : m[a][b].raw ? `${pct(m[a][b].w / m[a][b].n)} (${m[a][b].raw})` : '–')).join(' | ')} |`);
