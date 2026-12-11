@@ -1,0 +1,121 @@
+// Player profiles and the record of every finished game, kept on this device (and copied to
+// the cloud when signed in, see online/sync.js). Ratings use Plackett-Luce over every finishing
+// place, on the Elo scale where the Easy AI is about 1000. AI seats count at their level's
+// measured rating and are not changed by the game; only people's ratings move.
+import { playerPlaces, newRating, rateGame, toElo, conservativeElo, MU, ELO_PER_MU } from './engine/index.js';
+import { LEVEL_RATINGS } from './engine/level-ratings.js';
+
+const KEY = 'soi-profiles-v1';
+
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && d.profiles && Array.isArray(d.games)) return d;
+  } catch { /* fresh start */ }
+  return { profiles: {}, games: [] };
+}
+
+export const db = load();
+const listeners = new Set();
+export const onChange = (fn) => listeners.add(fn);
+
+export function saveDb() {
+  localStorage.setItem(KEY, JSON.stringify(db));
+  for (const fn of listeners) fn(db);
+}
+
+const norm = (name) => name.trim().toLowerCase().replace(/\s+/g, ' ');
+// Placeholder names given to unnamed seats are not people we can track.
+export const isPlaceholder = (name) => /^(player|ai) \d+$/i.test(name.trim());
+
+export function findProfile(name) {
+  if (!name || isPlaceholder(name)) return null;
+  return Object.values(db.profiles).find((p) => norm(p.name) === norm(name)) || null;
+}
+
+export function getOrCreateProfile(name) {
+  if (!name || isPlaceholder(name)) return null;
+  let p = findProfile(name);
+  if (!p) {
+    const id = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    p = { id, name: name.trim(), rating: newRating(), created: new Date().toISOString(), uid: null };
+    db.profiles[id] = p;
+  }
+  return p;
+}
+
+export const eloOf = (p) => toElo(p.rating);
+export const sureEloOf = (p) => conservativeElo(p.rating);
+
+/** An AI level as a fixed opponent: its measured rating, with little uncertainty. */
+export function aiRating(level) {
+  const elo = LEVEL_RATINGS[level] ?? 1000;
+  return { mu: MU + (elo - 1000) / ELO_PER_MU, sigma: 1 };
+}
+
+/** How much a game counts: 5-player (and bigger) games count half. */
+export const gameWeight = (players) => (players >= 5 ? 0.5 : 1);
+
+/**
+ * Save a finished game and update the people's ratings.
+ * seats[p] = { name, type: 'human' | 'ai', level }. rec = { opts, actions } (the full move list).
+ * Returns per player: place, and for tracked people the rating before and after.
+ */
+export function recordGame(g, seats, rec) {
+  const { place } = playerPlaces(g);
+  const people = seats.map((s) => (s.type === 'human' ? getOrCreateProfile(s.name) : null));
+  const before = seats.map((s, p) => (people[p] ? { ...people[p].rating } : aiRating(s.level)));
+  const rated = people.some(Boolean);
+  const after = rated ? rateGame(before, place, gameWeight(g.players)) : before;
+  const result = seats.map((s, p) => ({
+    player: p, name: s.name, type: s.type, level: s.level || null, place: place[p],
+    profileId: people[p]?.id || null,
+    before: people[p] ? toElo(before[p]) : null,
+    after: people[p] ? toElo(after[p]) : null,
+  }));
+  people.forEach((pr, p) => { if (pr) pr.rating = { ...after[p], games: (pr.rating.games || 0) + 1 }; });
+  db.games.push({
+    id: `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    date: new Date().toISOString(),
+    board: g.board,
+    players: g.players,
+    factions: g.factions.map((x) => x.player),
+    rounds: g.round,
+    bonusRounds: g.bonusRound || 0,
+    winnerPlayer: g.winner?.winnerPlayer ?? null,
+    summary: g.winner?.summary || '',
+    weight: gameWeight(g.players),
+    seats: result,
+    rec, // newGame options + every action, so the game can be replayed and learned from
+    synced: false,
+  });
+  saveDb();
+  return result;
+}
+
+/** Everything, as a file to keep or move to another device. */
+export function exportJson() {
+  return JSON.stringify(db, null, 1);
+}
+
+/** People's profiles, best first. */
+export function leaderboard() {
+  return Object.values(db.profiles).sort((a, b) => eloOf(b) - eloOf(a));
+}
+
+/** A person's results against each AI level: games, average place, wins. */
+export function recordVsAI(profileId) {
+  const out = {};
+  for (const gm of db.games) {
+    const me = gm.seats.find((s) => s.profileId === profileId);
+    if (!me) continue;
+    for (const s of gm.seats) {
+      if (s.type !== 'ai') continue;
+      const r = (out[s.level] ??= { games: 0, beat: 0, lostTo: 0 });
+      r.games++;
+      if (me.place < s.place) r.beat++;
+      else if (me.place > s.place) r.lostTo++;
+    }
+  }
+  return out;
+}

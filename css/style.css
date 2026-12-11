@@ -372,3 +372,7 @@ main:has(#view-game:not([hidden])) { max-width: none; padding: 8px 8px 0; }
 .pl-active { border-color: var(--accent, #f5c542); background: rgba(245, 197, 66, .12); }
 .pl-out { opacity: .45; }
 .fchip-out { opacity: .3; }
+
+.result-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+.result-table th, .result-table td { padding: 4px 6px; text-align: left; border-bottom: 1px solid rgba(255,255,255,.08); }
+.result-table .num { text-align: right; }

@@ -12,6 +12,7 @@ import {
   roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf,
 } from '../engine/index.js';
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
+import { recordGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder } from '../profiles.js';
 import { boardSvg } from './board-svg.js';
 import { icon } from './map-symbols.js';
 import { state, save } from '../store.js';
@@ -86,6 +87,7 @@ export function createGameView(root) {
   function act(action) {
     const g = G.g;
     const before = cloneState(g);
+    const recLength = G.rec?.actions.length ?? 0;
     try {
       applyAction(g, action);
     } catch (e) {
@@ -93,8 +95,9 @@ export function createGameView(root) {
       return false;
     }
     error = '';
+    G.rec?.actions.push(action); // every game is kept, move by move (see profiles.js)
     if (NO_UNDO.has(action.type)) undo = [];
-    else { undo.push(before); if (undo.length > MAX_UNDO) undo.shift(); }
+    else { undo.push({ s: before, n: recLength }); if (undo.length > MAX_UNDO) undo.shift(); }
     persist();
     return true;
   }
@@ -126,6 +129,7 @@ export function createGameView(root) {
       return `<div class="player-setup">
         <div class="row"><input class="name-input" type="text" maxlength="16" placeholder="${isAISetup(p) ? `AI ${p + 1}` : `Player ${p + 1}`}" value="${esc(s.names[p] || '')}" data-act="setup-name" data-p="${p}" aria-label="Player ${p + 1} name">
           <div class="seg seg-small"><button role="radio" aria-checked="${!isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="human">Human</button><button role="radio" aria-checked="${isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="ai">AI</button></div></div>
+        ${!isAISetup(p) ? ratingBadge(s.names[p]) : ''}
         ${isAISetup(p) ? `<div class="row"><span class="fine">Strength</span><select data-act="setup-level" data-p="${p}" aria-label="AI strength">${AI_LEVELS.map(([v, l]) => `<option value="${v}"${(s.levels?.[p] || 'medium') === v ? ' selected' : ''}>${l} · Elo ${LEVEL_RATINGS.measured ? '' : '~'}${LEVEL_RATINGS[v]}</option>`).join('')}</select></div>` : ''}
         ${mine.map((f) => `<div class="chips" role="radiogroup" aria-label="Colour">${FACTIONS.map((c, i) => `<button class="chip${colors[f] === i ? ' on' : ''}" style="--c:${c.color}" title="${c.name}" data-act="setup-color" data-f="${f}" data-i="${i}" aria-label="${c.name}"></button>`).join('')}</div>`).join('')}
       </div>`;
@@ -149,6 +153,7 @@ export function createGameView(root) {
         <p class="fine">${n} factions, ${roundsFor(n)} rounds. Name each player and pick a colour for each of their factions (picking a taken colour swaps it).</p>
         ${playerRows}
         <div class="actions"><button class="btn btn-primary" data-act="deal">Deal start cards</button></div>
+        ${ratingsPanel()}
       </div>`;
   }
 
@@ -220,10 +225,13 @@ export function createGameView(root) {
     d.picks.push(id);
     d.ready = false;
     if (d.picks.length === d.players.length) {
-      G.g = newGame({
+      const opts = {
         players: d.players, starts: d.picks, board: d.board, seed: (Math.random() * 2 ** 32) >>> 0,
         factionNames: G.colors.map((i) => FACTIONS[i].name), playerNames: d.names,
-      });
+      };
+      G.g = newGame(opts);
+      G.rec = { opts, actions: [] };
+      G.result = null;
       G.types = d.types || d.names.map(() => 'human');
       G.levels = d.levels || d.names.map(() => 'medium');
       G.draft = null;
@@ -577,9 +585,48 @@ export function createGameView(root) {
       <div class="actions"><button class="btn btn-primary" data-act="resolve-card">No answer: go ahead</button></div></div>`;
   }
 
+  function ratingBadge(name) {
+    if (!name || isPlaceholder(name)) return '<p class="fine">Type your name to track your rating.</p>';
+    const pr = findProfile(name);
+    return pr ? `<p class="fine">Rating ${eloOf(pr)} · ${pr.rating.games || 0} game${pr.rating.games === 1 ? '' : 's'}</p>` : '<p class="fine">New player: a rating starts after the first game.</p>';
+  }
+
+  function ratingsPanel() {
+    const people = leaderboard();
+    const levels = AI_LEVELS.map(([v, l]) => `${l} ${LEVEL_RATINGS[v]}`).join(' · ');
+    const rows = people.map((pr) => {
+      const vs = recordVsAI(pr.id);
+      const vsText = AI_LEVELS.filter(([v]) => vs[v]).map(([v, l]) => `${l} ${vs[v].beat}–${vs[v].lostTo}`).join(', ');
+      return `<tr><td>${esc(pr.name)}</td><td class="num">${eloOf(pr)}</td><td class="num">${pr.rating.games || 0}</td><td class="fine">${vsText || '–'}</td></tr>`;
+    }).join('');
+    return `<details class="infoset"><summary>Ratings</summary>
+      <p class="fine">Every finishing place counts (Plackett-Luce); 5-player games count half. AI levels: ${levels}${LEVEL_RATINGS.measured ? '' : ' (targets until measured)'}.</p>
+      ${rows ? `<table class="result-table"><tr><th>Player</th><th class="num">Rating</th><th class="num">Games</th><th>Finished ahead–behind vs AI</th></tr>${rows}</table>` : '<p class="fine">No rated games yet.</p>'}
+      <div class="actions"><button class="btn btn-small" data-act="export-games">Download all games and ratings</button></div>
+    </details>`;
+  }
+
+  // Save the finished game once (ratings, full move list).
+  function finishGame() {
+    const g = G.g;
+    if (!g || g.phase !== 'over' || G.result) return;
+    const seats = Array.from({ length: g.players }, (_, p) => ({
+      name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? (G.levels?.[p] || 'medium') : null,
+    }));
+    G.result = recordGame(g, seats, G.rec || null);
+    persist();
+  }
+
   function overPanel() {
     const g = G.g;
-    return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(g.winner.summary)}</b></p>
+    const ord = (n) => ['1st', '2nd', '3rd'][n - 1] || `${n}th`;
+    const rows = (G.result || []).slice().sort((a, b) => a.place - b.place).map((r) => `<tr><td>${ord(r.place)}</td><td>${esc(r.name)}${r.type === 'ai' ? ` <span class="fine">(AI ${AI_LEVELS.find(([v]) => v === r.level)?.[1] || ''})</span>` : ''}</td>
+      <td class="num">${r.after != null ? `${r.after} <span class="fine">(${r.after - r.before >= 0 ? '+' : ''}${r.after - r.before})</span>` : r.type === 'ai' ? `<span class="fine">${LEVEL_RATINGS[r.level] ?? ''}</span>` : '<span class="fine">not tracked</span>'}</td></tr>`).join('');
+    const untracked = (G.result || []).some((r) => r.type === 'human' && r.after == null);
+    return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(g.winner.summary)}</b>${g.bonusRound ? ` after ${g.bonusRound} bonus round${g.bonusRound === 1 ? '' : 's'}` : ''}</p>
+      ${rows ? `<table class="result-table"><tr><th>Place</th><th>Player</th><th class="num">Rating</th></tr>${rows}</table>` : ''}
+      ${untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
+      <p class="fine">This game is saved on this device${G.result ? '' : ' (saving…)'}.</p>
       <div class="actions"><button class="btn btn-primary" data-act="new">New game</button></div></div>`;
   }
 
@@ -720,7 +767,7 @@ export function createGameView(root) {
 
   function mainPanel(g) {
     if (g.stack.length) return stackPanel();
-    if (g.phase === 'over') return overPanel();
+    if (g.phase === 'over') { finishGame(); return overPanel(); }
     if (awaitingDraw(g)) return drawPanel();
     const f = currentFaction(g);
     if (g.phase !== 'battle' && f !== null && isAI(playerOf(g, f))) return aiPanel(g, f);
@@ -800,7 +847,7 @@ export function createGameView(root) {
     if (!g || g.phase === 'over' || cardPlay) return null;
     if (awaitingDraw(g)) {
       if (!(G.types || []).includes('ai') || humans().length >= 2) return null;
-      return () => { activeFaction(g); undo = []; persist(); };
+      return () => { activeFaction(g); G.rec?.actions.push({ type: 'draw' }); undo = []; persist(); };
     }
     if (g.phase === 'battle' && !g.stack.length) {
       const b = g.battle;
@@ -916,6 +963,14 @@ export function createGameView(root) {
       }
       case 'setup-name': return;
       case 'setup-level': return;
+      case 'export-games': {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }));
+        a.download = `spheres-games-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        return;
+      }
       case 'setup-type': { const t = G.setup.types || []; t[Number(el.dataset.p)] = el.dataset.v; G.setup.types = t; persist(); break; }
       case 'ai-speed': G.aiSpeed = Number(el.dataset.i); persist(); break;
       case 'let-roll': humanWindow = battleKey(g); break;
@@ -926,14 +981,20 @@ export function createGameView(root) {
       case 'abandon': G.draft = null; persist(); break;
       case 'new':
         if (g && g.phase !== 'over' && !confirm('Abandon this game?')) return;
-        clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; G.levels = null; thinking = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
+        clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; G.levels = null; G.rec = null; G.result = null; thinking = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
         break;
       case 'undo':
-        if (undo.length) { G.g = undo.pop(); resetSelection(); cardPlay = null; error = ''; persist(); }
+        if (undo.length) {
+          const u = undo.pop();
+          G.g = u.s;
+          if (G.rec) G.rec.actions.length = u.n;
+          resetSelection(); cardPlay = null; error = ''; persist();
+        }
         break;
       case 'draw':
         undo = [];
         activeFaction(g); // flips the next turn card, or ends the round when none are left
+        G.rec?.actions.push({ type: 'draw' });
         resetSelection();
         persist();
         break;
