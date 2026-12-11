@@ -54,7 +54,7 @@ test('Convoy: three extra redeploys, only into spaces you hold', () => {
   applyAction(g, { type: 'move', from: 'fra', to: 'ibe', units: 1 });
   applyAction(g, { type: 'move', from: 'fra', to: 'ger', units: 1 });
   assert.equal(g.turn.used, 0, 'redeploys are free');
-  applyAction(g, { type: 'move', from: 'ger', to: 'ita', units: 1 }); // the real action
+  applyAction(g, { type: 'move', from: 'ger', to: 'ceu', units: 1 }); // the real action
   assert.equal(canAct(g.turn), false);
 });
 
