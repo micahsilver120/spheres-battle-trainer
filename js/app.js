@@ -2,7 +2,6 @@
 import { state, on, setRule } from './store.js';
 import { createBattleView } from './views/battle.js';
 import { createHeatmapView } from './views/heatmap.js';
-import { createTableView } from './views/table.js';
 import { createMapView } from './views/map.js';
 import { createGameView } from './views/game.js';
 
@@ -14,13 +13,12 @@ const views = {
   game: $('#view-game'),
   map: $('#view-map'),
   heat: $('#view-heat'),
-  table: $('#view-table'),
 };
 
 let gameView = null;
 
 function showTab(name) {
-  if (!views[name]) name = 'battle';
+  if (!views[name]) name = 'game'; // the first tab
   for (const [k, el] of Object.entries(views)) el.hidden = k !== name;
   for (const b of document.querySelectorAll('.tabs button')) {
     if (b.dataset.tab === name) b.setAttribute('aria-current', 'page');
@@ -67,7 +65,6 @@ const battle = createBattleView(views.battle);
 createMapView(views.map);
 gameView = createGameView(views.game);
 createHeatmapView(views.heat);
-createTableView(views.table);
 
 on('load-battle', ({ a, d, context }) => {
   battle.load(a, d, context);
