@@ -9,7 +9,7 @@ Plain HTML, CSS and JavaScript (ES modules), with no build step. It runs on GitH
 All numbers are **troops in the fight**. The one troop that must stay behind in the attacking territory is never counted.
 
 1. Each round the attacker rolls `min(5, attackers left)` d6 and the defender rolls `min(5, defenders left)` d6. The attacker may commit fewer than 5 dice in a round.
-2. **Kills:** split a side's dice into the largest possible number of disjoint groups that each **sum to 6 or more**. Each group is one kill on the other side. Dice that are not in a group do nothing. (The Rules menu switches this to "exactly 6".)
+2. **Kills:** split a side's dice into the largest possible number of disjoint groups that each **sum to 6 or more**. Each group is one kill on the other side. Dice that are not in a group do nothing.
 3. **Special dice:** the defender also rolls B special dice (default 1; 0, 1 or 2 in the Rules menu). Each one is 1/3 *cancel one attacker kill* (to a minimum of 0), 1/3 *add one defender kill*, 1/3 blank.
 4. Losses are capped at the number of troops fighting that round. Both sides take losses at the same time.
 5. The attacker keeps attacking until one side reaches 0, or stops.

@@ -4,25 +4,24 @@
 // behind in the attacking territory is never counted.
 
 export const DEFAULT_RULES = Object.freeze({
-  mode: 'atLeast', // 'atLeast' = a group kills if its dice sum to 6 or more; 'exact' = exactly 6
   specialDice: 1,  // defender's special dice per round (0, 1 or 2)
   maxDice: 5,      // most dice either side can roll in one round
 });
 
 export function normalizeRules(rules = {}) {
-  const r = { ...DEFAULT_RULES, ...rules };
-  if (r.mode !== 'atLeast' && r.mode !== 'exact') throw new Error(`unknown mode ${r.mode}`);
-  return r;
+  const { specialDice, maxDice } = { ...DEFAULT_RULES, ...rules };
+  return { specialDice, maxDice };
 }
 
-const groupHits = (sum, mode) => (mode === 'exact' ? sum === 6 : sum >= 6);
+// A group of dice scores a kill when it sums to 6 or more.
+const groupHits = (sum) => sum >= 6;
 
 // ---------------------------------------------------------------------------
 // Grouping: split dice into the largest number of disjoint groups that each
-// sum to 6 or more (or exactly 6). Dice that are not in any group are wasted.
+// sum to 6 or more. Dice that are not in any group are wasted.
 // Returns { kills, groups } where groups holds arrays of indexes into `dice`.
 // ---------------------------------------------------------------------------
-export function bestGrouping(dice, mode = DEFAULT_RULES.mode) {
+export function bestGrouping(dice) {
   const n = dice.length;
   if (n > 12) throw new Error('too many dice to group');
   const size = 1 << n;
@@ -45,7 +44,7 @@ export function bestGrouping(dice, mode = DEFAULT_RULES.mode) {
     // ...or sits in some group with a subset of the others.
     for (let sub = rest; ; sub = (sub - 1) & rest) {
       const g = sub | low;
-      if (groupHits(sums[g], mode)) {
+      if (groupHits(sums[g])) {
         const v = 1 + solve(mask ^ g);
         // On ties prefer the group with fewer dice (cleaner display).
         if (v > top || (v === top && choice !== 0 && popcount(g) < popcount(choice))) {
@@ -90,8 +89,8 @@ function popcount(x) {
 // ---------------------------------------------------------------------------
 const killCache = new Map();
 
-export function killDistribution(n, mode = DEFAULT_RULES.mode) {
-  const key = `${mode}:${n}`;
+export function killDistribution(n) {
+  const key = n;
   if (killCache.has(key)) return killCache.get(key);
   const counts = new Array(n + 1).fill(0);
   const dice = new Array(n).fill(1);
@@ -102,7 +101,7 @@ export function killDistribution(n, mode = DEFAULT_RULES.mode) {
     for (let i = 0; i < n; i++) { dice[i] = (x % 6) + 1; x = Math.floor(x / 6); }
     const sortedKey = [...dice].sort().join('');
     let k = groupCache.get(sortedKey);
-    if (k === undefined) { k = bestGrouping(dice, mode).kills; groupCache.set(sortedKey, k); }
+    if (k === undefined) { k = bestGrouping(dice).kills; groupCache.set(sortedKey, k); }
     counts[k]++;
   }
   const dist = counts.map((c) => c / total);
@@ -150,10 +149,10 @@ const roundCache = new Map();
 
 export function roundOutcomes(k, j, rules = DEFAULT_RULES) {
   const r = normalizeRules(rules);
-  const key = `${r.mode}:${r.specialDice}:${k}:${j}`;
+  const key = `${r.specialDice}:${k}:${j}`;
   if (roundCache.has(key)) return roundCache.get(key);
-  const ka = killDistribution(k, r.mode);
-  const kd = killDistribution(j, r.mode);
+  const ka = killDistribution(k);
+  const kd = killDistribution(j);
   const sp = specialDistribution(r.specialDice);
   const acc = new Map();
   for (let ak = 0; ak <= k; ak++) {
@@ -185,7 +184,7 @@ const solverCache = new Map();
 
 export function createSolver(rules = DEFAULT_RULES) {
   const r = normalizeRules(rules);
-  const key = `${r.mode}:${r.specialDice}:${r.maxDice}`;
+  const key = `${r.specialDice}:${r.maxDice}`;
   if (solverCache.has(key)) return solverCache.get(key);
 
   // memo value: [P(att wins), E[a_end * 1{att wins}], E[d_end * 1{def wins}]]
@@ -252,8 +251,8 @@ export function rollRound(a, d, { rules = DEFAULT_RULES, attDice, defDice, rng =
   const attRoll = Array.from({ length: k }, die);
   const defRoll = Array.from({ length: j }, die);
   const special = Array.from({ length: r.specialDice }, () => SPECIAL_FACES[Math.floor(rng() * 3)]);
-  const att = bestGrouping(attRoll, r.mode);
-  const def = bestGrouping(defRoll, r.mode);
+  const att = bestGrouping(attRoll);
+  const def = bestGrouping(defRoll);
   const cancels = special.filter((s) => s === 'cancel').length;
   const adds = special.filter((s) => s === 'kill').length;
   const res = applyRound({

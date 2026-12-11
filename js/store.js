@@ -14,7 +14,7 @@ function load() {
 const saved = load();
 
 export const state = {
-  rules: { ...DEFAULT_RULES, ...(saved.rules || {}) },
+  rules: { specialDice: saved.rules?.specialDice ?? DEFAULT_RULES.specialDice, maxDice: DEFAULT_RULES.maxDice },
   training: { attempts: 0, hits: 0, close: 0, streak: 0, best: 0, ...(saved.training || {}) },
   map: saved.map || null, // Map tab sandbox: units and owners per board
   game: saved.game || null, // Game tab: hotseat game in progress
