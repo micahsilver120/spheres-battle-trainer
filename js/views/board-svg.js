@@ -50,7 +50,7 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
     if (type === 'land' || type === 'wrap') continue;
     const A = pos(a, B.SPACES.get(b)); const Q = pos(b, A);
     const bend = bends[`${a}|${b}`] || bends[`${b}|${a}`];
-    const cls = `lk lk-${bend?.canal ? 'canal' : type}${hotLink(a, b) ? ' hot' : ''}`;
+    const cls = `lk lk-${type}${hotLink(a, b) ? ' hot' : ''}`;
     if (bend?.via) {
       // Routed through open water in straight legs (the Suez link, for one).
       const pts = [A, ...bend.via, Q];
@@ -115,7 +115,7 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
       const f = owner(t.id);
       if (f === undefined || f === null) continue;
       // A thin black edge on each side keeps the outline visible on land of the same colour.
-      tints += `<path class="owner-edge" d="${t.d}"/><path class="owner-tint" d="${t.d}" style="stroke:${palette[f].color}"/>`;
+      tints += `<path class="owner-edge" d="${t.d}"/><path class="owner-tint" d="${t.d}" style="stroke:${palette[f].outline || palette[f].color}"/>`;
     }
   }
 

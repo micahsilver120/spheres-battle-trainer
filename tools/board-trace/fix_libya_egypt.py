@@ -43,8 +43,11 @@ big = 10000
 # one straight north–south line. Closing the union removes the hairline seam between them.
 sea = L.intersection(box(BORDER_X, -big, big, COAST_Y))
 U = unary_union([L.difference(sea), E]).buffer(1.2, join_style=2).buffer(-1.2, join_style=2)
-L_new = U.intersection(box(-big, -big, BORDER_X, big))
-E_new = U.intersection(box(BORDER_X, -big, big, big))
+# The border runs from the coast down to the neutral land (Chad). The thin strip west of
+# the line and south of Chad belongs to Egypt, so the line stops there.
+SOUTH_Y = 311
+L_new = U.intersection(box(-big, -big, BORDER_X, big)).difference(box(560, SOUTH_Y, BORDER_X, big))
+E_new = U.difference(L_new.buffer(0.01))
 print('Libya area %.0f -> %.0f, Egypt area %.0f -> %.0f' % (L.area, L_new.area, E.area, E_new.area))
 src = src.replace(d_of('lby'), to_d(L_new)).replace(d_of('egy'), to_d(E_new))
 open(path, 'w', encoding='utf-8').write(src)

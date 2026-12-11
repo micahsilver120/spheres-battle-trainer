@@ -38,7 +38,6 @@ export const LINK_BENDS = {
       "y": 187
     },
     "emed|arab": {
-      "canal": true,
       "via": [
         {
           "x": 622,
@@ -158,8 +157,7 @@ export const LINK_BENDS = {
           "x": 1189,
           "y": 769
         }
-      ],
-      "canal": true
+      ]
     },
     "arab|bengal": {
       "x": 1446,
