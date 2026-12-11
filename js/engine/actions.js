@@ -11,18 +11,19 @@
 //   { type: 'moveIn', units }                after winning, move into the taken space
 //   { type: 'place',  to, units }            mobilization
 import { rollRound } from '../combat.js';
-import { SPACES, adjacent, neighbors, isSea, combatSituation } from '../board.js';
+import { getBoard } from '../board.js';
 import { stateRng } from './rng.js';
 import {
   log, ownerOf, unitsOn, spacesOf, startMobilization, placeUnits, mobilizingFaction, FACTION_NAMES,
 } from './game.js';
 import { finalStandings } from './score.js';
 
-const name = (id) => SPACES.get(id).name;
+const board = (state) => getBoard(state.board);
+const name = (state, id) => board(state).SPACES.get(id).name;
 const fname = (f) => FACTION_NAMES[f];
 
 // Units that may leave a space: a territory keeps 1 behind.
-export const movable = (state, id) => Math.max(0, unitsOn(state, id) - (isSea(id) ? 0 : 1));
+export const movable = (state, id) => Math.max(0, unitsOn(state, id) - (board(state).isSea(id) ? 0 : 1));
 const sameOwnerPlayer = (state, a, b) => a !== b && state.factions[a].player === state.factions[b].player;
 
 // ----- whose turn ------------------------------------------------------------
@@ -60,7 +61,7 @@ function takeControl(state, f, id, units, { annex = false } = {}) {
   const prev = ownerOf(state, id);
   state.spaces[id] = { owner: f, units };
   if (prev === f) return;
-  const sp = SPACES.get(id);
+  const sp = board(state).SPACES.get(id);
   if (sp.capital) state.cardHolder[id] = f;
   if (sp.poi && !annex) {
     state.factions[f].specialCards++;
@@ -77,11 +78,11 @@ function removeUnits(state, id, n) {
 // ----- legality --------------------------------------------------------------
 function checkFromTo(state, f, from, to) {
   if (ownerOf(state, from) !== f) throw new Error(`${fname(f)} does not hold ${from}`);
-  if (!SPACES.has(to) || !adjacent(from, to)) throw new Error(`${from} and ${to} are not connected`);
+  if (!board(state).SPACES.has(to) || !board(state).adjacent(from, to)) throw new Error(`${from} and ${to} are not connected`);
   const b = state.turn.bonusFrom;
   if (b) {
     if (from !== b) throw new Error('the bonus action must use the units that just moved');
-    if (!isSea(to)) throw new Error('the bonus action must end on a sea zone');
+    if (!board(state).isSea(to)) throw new Error('the bonus action must end on a sea zone');
   }
 }
 
@@ -93,7 +94,7 @@ export function legalActions(state) {
   const f = activeFaction(state);
   if (f === null) return [];
   if (state.phase === 'mobilize') {
-    return spacesOf(state, f).filter((id) => !isSea(id)).map((to) => ({ type: 'place', to, min: 1, max: state.mobilize.remaining }));
+    return spacesOf(state, f).filter((id) => !board(state).isSea(id)).map((to) => ({ type: 'place', to, min: 1, max: state.mobilize.remaining }));
   }
   if (state.phase === 'battle') {
     const b = state.battle;
@@ -105,8 +106,8 @@ export function legalActions(state) {
   for (const from of froms) {
     const max = movable(state, from);
     if (max < 1) continue;
-    for (const to of neighbors(from)) {
-      if (state.turn.bonusFrom && !isSea(to)) continue;
+    for (const to of board(state).neighbors(from)) {
+      if (state.turn.bonusFrom && !board(state).isSea(to)) continue;
       const owner = ownerOf(state, to);
       if (owner === null || owner === f) out.push({ type: 'move', from, to, min: 1, max });
       else if (sameOwnerPlayer(state, f, owner)) {
@@ -144,9 +145,9 @@ const HANDLERS = {
       removeUnits(state, from, units);
       if (owner === f) state.spaces[to].units += units;
       else takeControl(state, f, to, units);
-      log(state, `${fname(f)} moves ${units} ${name(from)} → ${name(to)}`);
+      log(state, `${fname(f)} moves ${units} ${name(state, from)} → ${name(state, to)}`);
       // Units that started on a sea zone and moved to another sea zone get a bonus action.
-      if (!state.turn.bonusFrom && isSea(from) && isSea(to)) {
+      if (!state.turn.bonusFrom && board(state).isSea(from) && board(state).isSea(to)) {
         state.turn.bonusFrom = to;
       } else endTurn(state);
     },
@@ -157,7 +158,7 @@ const HANDLERS = {
       checkUnits(units, unitsOn(state, to) + 1, movable(state, from));
       removeUnits(state, from, units);
       takeControl(state, f, to, units, { annex: true });
-      log(state, `${fname(f)} annexes ${name(to)} from ${fname(owner)} with ${units}`);
+      log(state, `${fname(f)} annexes ${name(state, to)} from ${fname(owner)} with ${units}`);
       endTurn(state);
     },
     attack(state, f, { from, to }) {
@@ -167,13 +168,13 @@ const HANDLERS = {
       if (sameOwnerPlayer(state, f, owner)) throw new Error('factions run by the same player annex instead of attacking');
       const att = movable(state, from);
       if (att < 1) throw new Error('no eligible units');
-      const sit = combatSituation(from, to);
+      const sit = board(state).combatSituation(from, to);
       state.battle = {
         from, to, attacker: f, defender: owner, situation: sit.name, specialDice: sit.specialDice,
         att, startAtt: att, startDef: unitsOn(state, to), rounds: 0, won: false, last: null,
       };
       state.phase = 'battle';
-      log(state, `${fname(f)} attacks ${name(to)} (${fname(owner)}, ${unitsOn(state, to)}) from ${name(from)} with ${att} [${sit.name}]`);
+      log(state, `${fname(f)} attacks ${name(state, to)} (${fname(owner)}, ${unitsOn(state, to)}) from ${name(state, from)} with ${att} [${sit.name}]`);
     },
   },
   battle: {
@@ -199,12 +200,12 @@ const HANDLERS = {
       }
       if (r.winner === 'defender') {
         if (r.bothWiped) {
-          if (isSea(b.to)) {
+          if (board(state).isSea(b.to)) {
             delete state.spaces[b.to];
-            log(state, `  both sides wiped out; ${name(b.to)} is empty`);
+            log(state, `  both sides wiped out; ${name(state, b.to)} is empty`);
           } else {
             state.spaces[b.to] = { owner: b.defender, units: 1 };
-            log(state, `  both sides wiped out; local resistance: ${fname(b.defender)} keeps ${name(b.to)} with 1`);
+            log(state, `  both sides wiped out; local resistance: ${fname(b.defender)} keeps ${name(state, b.to)} with 1`);
           }
         } else removeUnits(state, b.to, r.defLoss);
         finishBattle(state);
@@ -224,7 +225,7 @@ const HANDLERS = {
       checkUnits(units, b.minMoveIn, b.maxMoveIn);
       removeUnits(state, b.from, units);
       takeControl(state, f, b.to, units);
-      log(state, `  ${fname(f)} takes ${name(b.to)} and moves in ${units}`);
+      log(state, `  ${fname(f)} takes ${name(state, b.to)} and moves in ${units}`);
       finishBattle(state);
     },
   },

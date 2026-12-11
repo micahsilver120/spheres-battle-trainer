@@ -33,7 +33,7 @@ SPHERES = [
   ('oce', 'Oceania', 'Canberra', '#f2b640'),
 ]
 RENAME = {'lat': None, 'jpn': 'eas', 'ind': 'sas', 'aus': 'oce'}
-CENTRAL = {'mex', 'cam', 'car'}
+CENTRAL = {'mex', 'cam', 'car', 'col', 'ven'}
 
 terrs = []
 for t in shapes['territories']:
@@ -60,6 +60,8 @@ lines = [
   '// re-running the tracer will overwrite manual edits to shapes.',
   '// Coordinates are in the photo\'s pixel space (see BOARD_VIEWBOX).',
   '',
+  "export const ID = 'original';",
+  "export const NAME = 'Original board';",
   'export const BOARD_VIEWBOX = { x: 140, y: 15, w: 950, h: 600 };',
   '',
   'export const SPHERES = [',

@@ -15,10 +15,10 @@ Work goes top to bottom. Each item is committed on its own.
 
 ## Map
 
-- [ ] Original board: move Colombia and Venezuela into Central America
-- [ ] Smoother borders on both boards (Congo and other complex borders)
-- [ ] Updated board (from the PDF): 79 territories, 20 spheres, 25 sea zones, links
-- [ ] Board choice: original by default, updated as an option per game
+- [x] Original board: move Colombia and Venezuela into Central America
+- [x] Smoother borders on both boards (Congo and other complex borders)
+- [x] Updated board (from the PDF): 79 territories, 20 spheres, 25 sea zones, links
+- [x] Board choice: original by default, updated as an option (Map tab now; game setup next)
 - [ ] Your review of both boards (names, values, oil, compass, capitals, links) and my fixes
 
 ## Playable game in the app

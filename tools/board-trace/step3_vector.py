@@ -8,6 +8,7 @@ SPHERE_COLORS = {
   'mea': '#e3a66a', 'ind': '#8a6a50', 'sea': '#7cbf52', 'naf': '#f0ab2c', 'waf': '#c7a36b',
   'saf': '#e8892c', 'aus': '#f2b640'}
 SC = 3  # upsample factor for smoother outlines
+BORDER_SMOOTH = 3.0  # blur (board px) for borders between territories
 
 im = cv2.imread('board.png')
 terr = np.load('terr.npy')
@@ -68,6 +69,27 @@ for l in range(N + 1):
     bv[take] = up[take]
     bl[take] = l
 
+# Interior borders: re-decide labels inside the land with a much stronger blur,
+# so borders between territories are smooth while coastlines keep their detail.
+land_up = best_l >= 0
+heavy_v = np.zeros((H * SC, W * SC), np.float32)
+heavy_l = best_l.copy()
+for l in range(N + 1):
+    m = labels == l
+    if not m.any(): continue
+    ys, xs = np.nonzero(m)
+    y0, y1 = max(0, ys.min() - 12), min(H, ys.max() + 13)
+    x0, x1 = max(0, xs.min() - 12), min(W, xs.max() + 13)
+    up = cv2.resize(m[y0:y1, x0:x1].astype(np.float32), ((x1 - x0) * SC, (y1 - y0) * SC), interpolation=cv2.INTER_LINEAR)
+    up = cv2.GaussianBlur(up, (0, 0), SC * BORDER_SMOOTH)
+    hv = heavy_v[y0 * SC:y1 * SC, x0 * SC:x1 * SC]
+    hl = heavy_l[y0 * SC:y1 * SC, x0 * SC:x1 * SC]
+    lu = land_up[y0 * SC:y1 * SC, x0 * SC:x1 * SC]
+    take = lu & (up > hv)
+    hv[take] = up[take]
+    hl[take] = l
+best_l = np.where(land_up, heavy_l, -1)
+
 out = []
 def contours_of(mask, min_area):
     cs, hier = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -78,7 +100,7 @@ def contours_of(mask, min_area):
         a = cv2.contourArea(c)
         if a < min_area:
             continue
-        ap = cv2.approxPolyDP(c, 1.2 * SC / 2, True)[:, 0, :] / SC
+        ap = cv2.approxPolyDP(c, 0.9 * SC, True)[:, 0, :] / SC
         polys.append((False, ap, a / SC / SC))
     return polys
 

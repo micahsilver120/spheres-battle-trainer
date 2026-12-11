@@ -1,11 +1,10 @@
 // Game state, setup and mobilization. Pure: no DOM. Functions that change the game
 // mutate the state passed in; use cloneState() first to explore without changing it.
-import { TERRITORIES, SPHERES } from '../board-data.js';
-import { SPACES, SPHERE_TERRITORIES } from '../board.js';
+import { getBoard } from '../board.js';
+import { DEFAULT_BOARD } from '../boards/index.js';
 import { nextRandom, rollD6, shuffle } from './rng.js';
 
 export const FACTION_NAMES = ['White', 'Green', 'Purple', 'Black', 'Blue', 'Brown', 'Red', 'Yellow'];
-export const CAPITALS = TERRITORIES.filter((t) => t.capital).map((t) => t.id);
 export const START_UNITS = 3;
 export const BASE_TURN_CARDS = 2;
 export const PRODUCTION_CAP = 49;
@@ -33,11 +32,14 @@ export function factionsPerPlayer(players) {
  * @param {(faction:number, cards:string[], state:object) => string} [opts.chooseStart]
  *        picks one of the two drawn start cards; default keeps the first
  * @param {number}  [opts.rounds]   override the game length
+ * @param {string}  [opts.board]    'original' (default) or 'updated'
  */
-export function newGame({ players, seed = 1, starts, chooseStart, rounds } = {}) {
+export function newGame({ players, seed = 1, starts, chooseStart, rounds, board = DEFAULT_BOARD } = {}) {
+  const B = getBoard(board);
   if (!players || players.length < 2 || players.length > 8) throw new Error('2 to 8 factions');
   const n = players.length;
   const state = {
+    board: B.id,
     rng: seed >>> 0,
     round: 1,
     rounds: rounds ?? roundsFor(n),
@@ -56,7 +58,7 @@ export function newGame({ players, seed = 1, starts, chooseStart, rounds } = {})
   // Start locations.
   let chosen = starts;
   if (!chosen) {
-    const pile = shuffle(state, [...CAPITALS]);
+    const pile = shuffle(state, [...B.CAPITALS]);
     chosen = [];
     for (let f = 0; f < n; f++) {
       const cards = [pile.shift(), pile.shift()];
@@ -66,12 +68,12 @@ export function newGame({ players, seed = 1, starts, chooseStart, rounds } = {})
       pile.push(cards.find((c) => c !== keep));
     }
   }
-  if (new Set(chosen).size !== n || chosen.some((c) => !CAPITALS.includes(c))) throw new Error('bad start locations');
+  if (new Set(chosen).size !== n || chosen.some((c) => !B.CAPITALS.includes(c))) throw new Error('bad start locations');
   chosen.forEach((cap, f) => {
     state.spaces[cap] = { owner: f, units: START_UNITS };
     state.cardHolder[cap] = f;
   });
-  log(state, `Start: ${chosen.map((c, f) => `${FACTION_NAMES[f]} ${SPACES.get(c).name}`).join(', ')}`);
+  log(state, `Start: ${chosen.map((c, f) => `${FACTION_NAMES[f]} ${B.SPACES.get(c).name}`).join(', ')}`);
 
   buildTurnDeck(state);
   return state;
@@ -88,18 +90,19 @@ export const unitsOn = (state, id) => state.spaces[id]?.units ?? 0;
 export function spacesOf(state, f) {
   return Object.keys(state.spaces).filter((id) => state.spaces[id].owner === f);
 }
-export const territoriesOf = (state, f) => spacesOf(state, f).filter((id) => SPACES.get(id).kind === 'land');
+export const territoriesOf = (state, f) => spacesOf(state, f).filter((id) => getBoard(state.board).SPACES.get(id).kind === 'land');
 
 export function production(state, f) {
-  return territoriesOf(state, f).reduce((sum, id) => sum + SPACES.get(id).value, 0);
+  return territoriesOf(state, f).reduce((sum, id) => sum + getBoard(state.board).SPACES.get(id).value, 0);
 }
 export const productionUnits = (p) => Math.floor(Math.min(p, PRODUCTION_CAP) / 3) + 1;
 
 export function spheresOf(state, f) {
-  return SPHERES.filter((s) => SPHERE_TERRITORIES[s.id].every((id) => ownerOf(state, id) === f)).map((s) => s.id);
+  const B = getBoard(state.board);
+  return B.spheres.filter((s) => B.SPHERE_TERRITORIES[s.id].every((id) => ownerOf(state, id) === f)).map((s) => s.id);
 }
-export const capitalsOf = (state, f) => territoriesOf(state, f).filter((id) => SPACES.get(id).capital);
-export const oilOf = (state, f) => territoriesOf(state, f).filter((id) => SPACES.get(id).oil);
+export const capitalsOf = (state, f) => territoriesOf(state, f).filter((id) => getBoard(state.board).SPACES.get(id).capital);
+export const oilOf = (state, f) => territoriesOf(state, f).filter((id) => getBoard(state.board).SPACES.get(id).oil);
 export const startCardsOf = (state, f) => Object.keys(state.cardHolder).filter((c) => state.cardHolder[c] === f);
 export const totalUnits = (state, f) => spacesOf(state, f).reduce((s, id) => s + state.spaces[id].units, 0);
 export const isAlive = (state, f) => spacesOf(state, f).length > 0;
@@ -163,7 +166,7 @@ export function placeUnits(state, territory, count = 1) {
   if (state.phase !== 'mobilize') throw new Error('not in mobilization');
   const f = mobilizingFaction(state);
   const m = state.mobilize;
-  if (SPACES.get(territory)?.kind !== 'land' || ownerOf(state, territory) !== f) throw new Error('place only on your own territories');
+  if (getBoard(state.board).SPACES.get(territory)?.kind !== 'land' || ownerOf(state, territory) !== f) throw new Error('place only on your own territories');
   if (!Number.isInteger(count) || count < 1 || count > m.remaining) throw new Error(`can place 1..${m.remaining}`);
   state.spaces[territory].units += count;
   m.remaining -= count;

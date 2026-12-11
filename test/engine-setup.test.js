@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   newGame, roundsFor, productionUnits, production, mobilizationCount, placementOrder, startMobilization,
-  placeUnits, mobilizingFaction, CAPITALS, cloneState, spheresOf, unitsOn,
+  placeUnits, mobilizingFaction, cloneState, spheresOf, unitsOn,
 } from '../js/engine/game.js';
-import { SPHERE_TERRITORIES } from '../js/board.js';
+import { getBoard } from '../js/board.js';
+
+const { CAPITALS, SPHERE_TERRITORIES } = getBoard('original');
 
 test('production chart: units = floor(production / 3) + 1, capped at 49', () => {
   const chart = { 0: 1, 2: 1, 3: 2, 6: 3, 30: 11, 33: 12, 39: 14, 45: 16, 48: 17, 49: 17, 60: 17 };
@@ -100,4 +102,12 @@ test('mobilization places units only on own territories, then deals the next dec
   placeUnits(g, second === 0 ? 'wrus' : 'bra', g.mobilize.remaining);
   assert.equal(g.phase, 'actions');
   assert.ok(g.deck.length >= 4);
+});
+
+test('a game can use the updated board', () => {
+  const g = newGame({ players: [0, 1, 2, 3, 4, 5], seed: 4, board: 'updated' });
+  assert.equal(g.board, 'updated');
+  const caps = getBoard('updated').CAPITALS;
+  assert.equal(caps.length, 20);
+  for (const id of Object.keys(g.spaces)) assert.ok(caps.includes(id));
 });

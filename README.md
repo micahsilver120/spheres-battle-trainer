@@ -1,6 +1,6 @@
 # Spheres of Influence Battle Trainer
 
-A phone-friendly companion tool for the *Spheres of Influence* board game. It gives the exact odds of any battle (no Monte Carlo), lets you roll battles round by round, trains your feel for the odds, and has a draft board map for setting up situations.
+A phone-friendly companion tool for the *Spheres of Influence* board game. It gives the exact odds of any battle (no Monte Carlo), lets you roll battles round by round, trains your feel for the odds, and has the real board map, plus a game engine for full games, for setting up and playing out situations.
 
 Plain HTML, CSS and JavaScript (ES modules), with no build step. It runs on GitHub Pages as is.
 
@@ -42,11 +42,11 @@ The original spec listed 14v10 at about 50%. The exact chain gives 64.8%, becaus
 - **Guess the odds first:** hides the odds until you pick a range (0–20%, 20–40%…), then shows the real number. Your accuracy, near misses and streak are saved in localStorage.
 - **Heat map:** attacker win % for 1–15 attackers × 1–15 defenders, red to yellow to green, with 45–55% cells outlined. Tap a cell to see the favored side's expected survivors when it wins, or to simulate that battle.
 - **Table:** fewest attackers needed for 50 / 75 / 90% against 1–15 defenders. Tap a cell to simulate it.
-- **Map (draft):** territories from the board, colored by sphere. Tap one to set its troops and owner, then *Attack from here* and tap a target to see the odds (troops − 1 attack). *Simulate in Battle* sends the fight to the Battle tab. *Apply result to map* writes the outcome back. For now a winning attacker moves its survivors in and takes the territory.
+- **Map:** the board with territories, sea zones and connections. Choose the **original board** (default) or the **updated board** being tested. Tap a space to set its units and owner, then *Attack from here*: legal targets light up, and the odds use the right special dice for the situation (fortified, blockade, naval combat, storming the beach). *Simulate in Battle* sends the fight to the Battle tab and *Apply result to map* writes the outcome back.
 
 ### Map caveats
 
-The board layout in `js/map-data.js` was read by eye from a photo of the board. Territory names, printed values, the oil and ⊛ markers, and sphere groupings are best guesses. There are no borders yet, so any territory can attack any other. All of this goes in that one data file, ready to correct once the full rulebook is in.
+Both boards were traced from images: the original from a photo, the updated board from the artwork file. Borders are smoothed, so they are close to the printed ones but not exact. Names, values, oil fields, points of interest, capitals and connections are in `js/boards/original.js` and `js/boards/updated.js`, and the tracing scripts are in `tools/`. Report anything wrong and it gets fixed in those files.
 
 ## Run it locally
 
@@ -79,12 +79,15 @@ Needs Node 18 or newer. The tests cover the grouping, distributions, caps, the s
 index.html          page shell, tabs, rules menu
 css/style.css       mobile-first styles
 js/combat.js        combat engine: pure functions, no DOM (reusable)
-js/map-data.js      draft board: spheres, territories, faction colors
+js/boards/*.js      board data: spheres, territories, sea zones, links (original, updated)
+js/board.js         board lookups: adjacency, combat situation (any board)
+js/engine/*.js      game engine: setup, mobilization, actions, battles, scoring (no DOM)
+js/factions.js      the 8 faction colours
 js/store.js         settings, training stats, map setup (localStorage)
 js/ui.js            formatting helpers
 js/app.js           wires tabs, rules and views together
 js/views/*.js       battle, heatmap, table, map views
-test/combat.test.js unit tests (node --test)
+test/*.test.js      unit tests (node --test): combat, boards, engine, random full games
 ```
 
-`combat.js` has no DOM or app dependencies, so a later map mode with territories and reinforcements can reuse `createSolver`, `rollRound` and `odds` as they are.
+`combat.js` and `js/engine/` have no DOM dependencies, so the same code runs in the browser, in tests, and later in command-line AI and balance simulations. See `RULES.md` for the rules the engine follows and `TODO.md` for the plan.

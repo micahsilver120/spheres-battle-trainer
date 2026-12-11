@@ -4,7 +4,9 @@ import {
   newGame, applyAction, legalActions, activeFaction, autoBattle, cloneState, unitsOn, ownerOf,
   finalStandings, nextRandom, startCardsOf,
 } from '../js/engine/index.js';
-import { SPACES, adjacent } from '../js/board.js';
+import { getBoard } from '../js/board.js';
+
+const { SPACES } = getBoard('original');
 
 // A two-faction game with a hand-made position, where `f` is about to act.
 function position(spaces, { f = 0, players = [0, 1], seed = 1 } = {}) {
@@ -137,8 +139,9 @@ test('scoring: spheres, then capitals; a tie between one player\'s factions is t
 });
 
 // Random legal play from start to finish, checking invariants after every action.
-function randomGame(seed, players) {
-  const g = newGame({ players, seed });
+function randomGame(seed, players, board) {
+  const g = newGame({ players, seed, board });
+  const B = getBoard(g.board);
   const pick = (n) => Math.floor(nextRandom(g) * n);
   let steps = 0;
   for (;;) {
@@ -154,7 +157,7 @@ function randomGame(seed, players) {
       assert.ok(s.units >= 1, `${id} has ${s.units}`);
       assert.ok(s.owner >= 0 && s.owner < players.length);
     }
-    if (g.battle) assert.ok(adjacent(g.battle.from, g.battle.to));
+    if (g.battle) assert.ok(B.adjacent(g.battle.from, g.battle.to));
   }
   return g;
 }
@@ -162,7 +165,7 @@ function randomGame(seed, players) {
 test('random games run to the end without breaking any rule', () => {
   for (let seed = 1; seed <= 25; seed++) {
     const players = seed % 2 ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 0, 1];
-    const g = randomGame(seed, players);
+    const g = randomGame(seed, players, seed % 3 ? 'original' : 'updated');
     assert.equal(g.phase, 'over');
     assert.equal(g.round, g.rounds);
     assert.ok(g.winner && g.winner.standings.length === players.length);
