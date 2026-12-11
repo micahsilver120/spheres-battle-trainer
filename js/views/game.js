@@ -12,7 +12,9 @@ import {
   roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf,
 } from '../engine/index.js';
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
-import { recordGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder } from '../profiles.js';
+import { recordGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, getOrCreateProfile, db as profileDb, saveDb } from '../profiles.js';
+import { createRoom, joinRoom, pushGame, leaveRoom, roomFull, cleanCode, localTransport } from '../online/rooms.js';
+import { cloudConfigured, initCloud, onUser, currentUser, signIn, signOut, syncToCloud, cloudRating, firestoreTransport } from '../online/cloud.js';
 import { boardSvg } from './board-svg.js';
 import { icon } from './map-symbols.js';
 import { state, save } from '../store.js';
@@ -57,7 +59,7 @@ export function createGameView(root) {
       setup: { board: DEFAULT_BOARD, players: 4, perPlayer: 2, names: [], colors: [] },
     };
   }
-  const G = state.game;
+  let G = state.game; // while in an online room, G is the room's game instead (see enterRoom)
   let undo = []; // earlier states this session
   let from = null; // selected source space
   let target = null; // selected target space
@@ -80,7 +82,208 @@ export function createGameView(root) {
   const facName = (g, f) => `${chip(f)}<b>${esc(factionName(g, f))}</b>`;
   const pName = (g, p) => esc(playerName(g, p));
 
-  function persist() { save(); }
+  function persist() { if (online) pushShared(); else save(); }
+
+  // ----- online rooms -------------------------------------------------------------
+  // The parts of G every device shares. View settings (zoom, AI speed) stay per device.
+  const SHARED = ['colors', 'info', 'draft', 'g', 'types', 'levels', 'rec', 'humanWindow', 'passes'];
+  let online = null; // { t, code, room, seat, v, chain, unsub }
+  let localG = null; // this device's own game, kept while in a room
+  let localT = null;
+  let cloudT = null;
+  let onlineError = '';
+  const useLocalRooms = new URLSearchParams(location.search).has('local-rooms');
+  const transport = () => (useLocalRooms ? (localT ??= localTransport()) : cloudConfigured() ? (cloudT ??= firestoreTransport()) : null);
+  if (useLocalRooms) window.soiOnline = () => ({ online, G }); // test mode only: for checking sync
+  const isHostMe = () => Boolean(online && online.room.host === online.t.me()?.id);
+
+  function enterRoom(t, room, seat) {
+    if (!online) localG = G;
+    G = { v: GAME_VERSION, zoom: localG.zoom, aiSpeed: localG.aiSpeed, setup: { ...localG.setup }, g: null, draft: null, colors: null };
+    online?.unsub?.();
+    online = { t, code: room.code, room, seat, v: -1, chain: Promise.resolve(), unsub: null };
+    online.unsub = t.watch(room.code, (r) => applyRoom(r));
+    sessionStorage.setItem('soi-online-room', room.code);
+    viewer = seat; undo = []; resetSelection(); cardPlay = null;
+    applyRoom(room);
+  }
+
+  function leaveOnline() {
+    if (!online) return;
+    online.unsub?.();
+    if (online.room.status === 'lobby') leaveRoom(online.t, online.code).catch(() => {});
+    online = null;
+    G = localG || state.game;
+    localG = null;
+    sessionStorage.removeItem('soi-online-room');
+    viewer = null; undo = []; resetSelection(); cardPlay = null;
+  }
+
+  // A newer version of the room arrived: take its game.
+  function applyRoom(room) {
+    if (!online || !room) return;
+    online.room = room;
+    if (room.v > online.v) {
+      online.v = room.v;
+      if (room.game && room.game === online.lastPushed) { /* our own change coming back */ } else if (room.game) {
+        const gm = JSON.parse(room.game);
+        const before = G.g ? `${G.g.log.length}|${G.g.phase}` : '';
+        for (const k of SHARED) G[k] = gm[k] ?? null;
+        if (!G.g || `${G.g.log.length}|${G.g.phase}` !== before) { resetSelection(); error = ''; if (cardPlay?.player !== online.seat) cardPlay = null; }
+        undo = [];
+      }
+    }
+    if (root.isConnected) render();
+  }
+
+  // Send this device's change. Changes go one at a time; if another device saved first,
+  // take theirs (our change is dropped, which only happens if two people act at once).
+  function pushShared() {
+    if (online.queued) return;
+    online.queued = true;
+    online.chain = online.chain.then(async () => {
+      online.queued = false;
+      const game = Object.fromEntries(SHARED.map((k) => [k, G[k] ?? null]));
+      online.lastPushed = JSON.stringify(game);
+      try {
+        const r = await pushGame(online.t, online.code, game, online.v, G.g || G.draft ? 'playing' : online.room.status);
+        if (r) { online.v = r.v; online.room = r; } else {
+          // Someone else saved first: always take theirs, so every device ends up the same.
+          console.warn('Online move not saved (another change came first); taking the shared game.');
+          online.v = -1;
+          online.lastPushed = null;
+          applyRoom(await online.t.get(online.code));
+        }
+      } catch (e) { onlineError = `Couldn't save the move online: ${e.message}`; render(); }
+    });
+  }
+
+  // Who may act now: a seat number, 'any' (answering a card), 'host' (drawing turn cards).
+  function controller() {
+    if (G.draft) return G.draft.players[G.draft.picks.length];
+    const g = G.g;
+    if (!g || g.phase === 'over') return null;
+    if (g.stack.length) return 'any';
+    if (awaitingDraw(g)) return 'host';
+    if (g.phase === 'battle') return playerOf(g, g.battle.attacker);
+    const f = currentFaction(g);
+    return f === null ? null : playerOf(g, f);
+  }
+
+  function mayAct(a, el) {
+    if (!online || a.startsWith('online-') || ['zoom', 'export-games', 'hide-hand', 'ai-speed'].includes(a)) return true;
+    const me = online.seat;
+    const g = G.g;
+    if (a === 'view-hand') return Number(el.dataset.p) === me;
+    if (a === 'play-card' || a === 'discard') return true; // from my own hand; the rules check the timing
+    if (a.startsWith('cp-') || a === 'cancel-target') return cardPlay?.player === me || controller() === me;
+    if (a === 'resolve-card') return true;
+    if (g?.phase === 'battle' && ['let-roll', 'resolve'].includes(a) && isAI(playerOf(g, g.battle.attacker))) return playerOf(g, g.battle.defender) === me;
+    const c = controller();
+    return c === me || c === 'any' || (c === 'host' && isHostMe());
+  }
+
+  // ----- online: screens ------------------------------------------------------------
+  function onlineBar() {
+    return online ? `<p class="fine">Online room <b>${online.code}</b> · you are ${esc(online.room.seats[online.seat]?.name || '')}.</p>` : '';
+  }
+
+  function lobbyPanel() {
+    const r = online.room;
+    const host = isHostMe();
+    const seatRow = (s, p) => `<li>${chipsFor(p, r)} ${s.type === 'ai' ? `${esc(s.name)} <span class="fine">AI ${AI_LEVELS.find(([v]) => v === s.level)?.[1] || ''}</span>`
+      : s.id ? `<b>${esc(s.name)}</b>${p === online.seat ? ' <span class="fine">(you)</span>' : ''}${s.id === r.host ? ' <span class="fine">host</span>' : ''}` : '<span class="fine">open seat: waiting for someone to join</span>'}</li>`;
+    return `<div class="panel"><div class="mp-title">Online game</div>
+      <p>Room code <b class="room-code">${r.code}</b></p>
+      <p class="fine">Others open this site, go to the Game tab, and join with this code${useLocalRooms ? ' (test mode: another tab of this browser, with ?local-rooms in the address)' : ''}.</p>
+      <ol class="seat-list">${r.seats.map(seatRow).join('')}</ol>
+      ${onlineError ? `<p class="error">${esc(onlineError)}</p>` : ''}
+      <div class="actions">${host ? `<button class="btn btn-primary" data-act="online-start" ${roomFull(r) ? '' : 'disabled'}>Start the game</button>` : '<span class="fine">The host starts the game when every seat is taken.</span>'}
+        <button class="btn" data-act="online-leave">Leave</button></div></div>`;
+  }
+
+  function chipsFor(p, r) {
+    const colors = r.setup?.colors || [];
+    const n = r.seats.length * (r.setup?.perPlayer || 1);
+    return Array.from({ length: n }, (_, f) => f).filter((f) => f % r.seats.length === p)
+      .map((f) => `<span class="fchip" style="--c:${FACTIONS[colors[f] ?? f]?.color || '#888'}"></span>`).join('');
+  }
+
+  // The "Play online" part of the setup screen.
+  function onlineSetup() {
+    const t = transport();
+    if (!t) {
+      return `<details class="infoset"><summary>Play online</summary>
+        <p class="fine">Online rooms and account backup need the one-time Firebase setup (see FIREBASE.md in the project). Until then, games and ratings are kept on this device.</p></details>`;
+    }
+    const me = t.me();
+    const account = t.kind === 'local'
+      ? `<div class="row"><span class="fine">Test mode: rooms are shared between tabs of this browser. Your name here</span><input class="name-input" type="text" maxlength="16" value="${esc(me.name)}" data-act="online-name" aria-label="Your name"></div>`
+      : me ? `<p class="fine">Signed in as <b>${esc(me.name)}</b>. Your games and rating are backed up. <button class="link" data-act="online-signout">Sign out</button></p>`
+        : '<div class="actions"><button class="btn btn-primary" data-act="online-signin">Sign in with Google</button></div><p class="fine">Signing in backs up your games and rating, and lets you play online.</p>';
+    const rooms = me ? `<div class="actions"><button class="btn" data-act="online-create">Host this setup online</button></div>
+      <div class="row"><input class="name-input" type="text" maxlength="6" placeholder="Room code" data-act="online-code" aria-label="Room code" value="${esc(joinCode)}">
+        <button class="btn" data-act="online-join">Join</button></div>
+      <p class="fine">Hosting uses the players set above: you take seat 1, other Human seats are open for people to join, AI seats are played by your device.</p>` : '';
+    return `<details class="infoset" open><summary>Play online</summary>${account}${rooms}${onlineError ? `<p class="error">${esc(onlineError)}</p>` : ''}</details>`;
+  }
+  let joinCode = '';
+
+  async function hostRoom() {
+    const t = transport();
+    const s = G.setup;
+    const seatTypes = Array.from({ length: s.players }, (_, p) => (p > 0 && isAISetup(p) ? { type: 'ai', level: s.levels?.[p] || 'medium' } : { type: 'human' }));
+    const names = Array.from({ length: s.players }, (_, p) => (s.names[p] || '').trim() || `AI ${p + 1}`);
+    const room = await createRoom(t, seatTypes, names, { board: s.board, perPlayer: s.perPlayer, colors: setupColors().slice(), info: { ...infoDefaults(), ...(s.info || {}) } });
+    enterRoom(t, room, 0);
+  }
+
+  async function joinByCode(code) {
+    const t = transport();
+    const { room, seat } = await joinRoom(t, code);
+    enterRoom(t, room, seat);
+  }
+
+  // Host: deal start cards to the people and AIs in the room.
+  function startRoom() {
+    const r = online.room;
+    G.setup = {
+      ...G.setup, board: r.setup.board, players: r.seats.length, perPlayer: r.setup.perPlayer, colors: r.setup.colors,
+      names: r.seats.map((x) => x.name), types: r.seats.map((x) => x.type), levels: r.seats.map((x) => x.level || 'medium'), info: r.setup.info,
+    };
+    deal();
+  }
+
+  // Back up finished games and the signed-in person's rating.
+  function backup() {
+    const u = currentUser();
+    if (!u || !cloudConfigured()) return;
+    const prof = Object.values(profileDb.profiles).find((x) => x.uid === u.id) || null;
+    syncToCloud(profileDb, prof).then(() => saveDb()).catch((e) => console.warn('Backup failed', e));
+  }
+
+  // Signing in links this account to the local profile with the same name (made if needed),
+  // takes the saved rating if it has more games, and backs up what's here.
+  async function linkAccount(u) {
+    const prof = Object.values(profileDb.profiles).find((x) => x.uid === u.id) || getOrCreateProfile(u.name);
+    if (!prof) return;
+    prof.uid = u.id;
+    try {
+      const saved = await cloudRating();
+      if (saved?.rating && (saved.rating.games || 0) > (prof.rating.games || 0)) prof.rating = saved.rating;
+    } catch { /* offline: keep the local rating */ }
+    saveDb();
+    if (!G.setup.names[0]) { G.setup.names[0] = prof.name; persist(); }
+    backup();
+    if (root.isConnected) render();
+  }
+
+  function waitingFor() {
+    const c = controller();
+    if (c === null || c === 'any' || c === 'host') return '';
+    const g = G.g;
+    return g ? playerName(g, c) : G.draft.names[c];
+  }
   function resetSelection() { from = null; target = null; amount = null; attDice = null; defDice = null; passPlace = false; }
 
   // Apply an engine action. Returns false (and shows the reason) if it is not allowed.
@@ -154,13 +357,16 @@ export function createGameView(root) {
         ${playerRows}
         <div class="actions"><button class="btn btn-primary" data-act="deal">Deal start cards</button></div>
         ${ratingsPanel()}
+        ${onlineSetup()}
       </div>`;
   }
 
   function isAISetup(p) { return (G.setup.types || [])[p] === 'ai'; }
   const isAI = (p) => (G.draft ? G.draft.types : G.types)?.[p] === 'ai';
   const humans = () => ((G.draft ? G.draft.types : G.types) || []).map((t, p) => (t === 'ai' ? -1 : p)).filter((p) => p >= 0);
-  const soloHuman = () => (humans().length === 1 ? humans()[0] : null);
+  // People at this device: in an online room, only my seat.
+  const localHumans = () => (online ? [online.seat] : humans());
+  const soloHuman = () => (localHumans().length === 1 ? localHumans()[0] : null);
 
   function deal() {
     const s = G.setup;
@@ -192,7 +398,11 @@ export function createGameView(root) {
       return `<div class="panel"><div class="mp-title">Start locations</div><p>${draftLabel(f)} is choosing…</p>
         ${d.picks.length ? `<p class="fine">${d.picks.length} of ${d.players.length} chosen (hidden until everyone has picked).</p>` : ''}</div>`;
     }
-    if (!d.ready && humans().length >= 2) {
+    if (online && d.players[f] !== online.seat) {
+      return `<div class="panel"><div class="mp-title">Start locations</div><p>${draftLabel(f)} is choosing…</p>
+        ${d.picks.length ? `<p class="fine">${d.picks.length} of ${d.players.length} chosen (hidden until everyone has picked).</p>` : ''}${onlineBar()}</div>`;
+    }
+    if (!d.ready && localHumans().length >= 2) {
       return `<div class="panel"><div class="mp-title">Pass the device</div>
         <p>Hand it to <b>${esc(d.names[d.players[f]])}</b>, who picks a start location for ${draftLabel(f)}. Picks stay hidden until everyone has chosen.</p>
         <div class="actions"><button class="btn btn-primary" data-act="draft-ready">I'm ${esc(d.names[d.players[f]])}: show my cards</button>
@@ -307,6 +517,7 @@ export function createGameView(root) {
   function tap(id) {
     const g = G.g;
     if (!g) return;
+    if (online && cardPlay?.player !== online.seat && controller() !== online.seat) return;
     error = '';
     if (cardPlay) {
       const fld = currentField();
@@ -535,7 +746,7 @@ export function createGameView(root) {
         ${attAI && !defHuman ? '<p class="fine">AI battle…</p>' : `<div class="actions"><button class="btn btn-primary" data-act="resolve">Apply losses</button></div>`}</div>`;
     }
     if (attAI) {
-      const waiting = defHuman && g.cards.hands[playerOf(g, b.defender)].length && b.rounds === 0 && humanWindow !== battleKey(g);
+      const waiting = defHuman && g.cards.hands[playerOf(g, b.defender)].length && b.rounds === 0 && G.humanWindow !== battleKey(g);
       return `<div class="panel">${head}
         <div class="counts"><span><span class="dot att"></span>Attackers <b>${b.att}</b></span><span><span class="dot def"></span>Defenders <b>${def}</b></span></div>
         ${oddsBar(b.att, def, specials)}${b.last ? diceView(b.last) : ''}
@@ -551,7 +762,7 @@ export function createGameView(root) {
       ${b.last ? diceView(b.last) : ''}
       ${declare}
       ${diceRow('Attacker dice', 'att', r.maxAttDice, attDice && Math.min(attDice, r.maxAttDice))}
-      ${defHuman ? diceRow('Defender dice', 'def', r.maxDefDice, defDice && Math.min(defDice, r.maxDefDice)) : ''}
+      ${defHuman && !online ? diceRow('Defender dice', 'def', r.maxDefDice, defDice && Math.min(defDice, r.maxDefDice)) : ''}
       <div class="actions">
         <button class="btn btn-primary" data-act="roll">Roll</button>
         <button class="btn" data-act="roll-all">Roll to the end</button>
@@ -582,7 +793,18 @@ export function createGameView(root) {
       <p>${pName(g, top.player)} played <b>${esc(CARD_TYPES[top.kind].name)}</b> for ${facName(g, top.faction)}.</p>
       <p class="fine">${esc(CARD_TYPES[top.kind].text)}</p>
       <p>Anyone who wants to answer with Intercept${drone ? ' (or the defender with Anti-Air)' : ''} opens their hand below and plays it now.</p>
-      <div class="actions"><button class="btn btn-primary" data-act="resolve-card">No answer: go ahead</button></div></div>`;
+      ${online ? stackOnline(g, top) : '<div class="actions"><button class="btn btn-primary" data-act="resolve-card">No answer: go ahead</button></div>'}</div>`;
+  }
+
+  // Online: the card resolves once every other person has said they won't answer it.
+  function stackOnline(g, top) {
+    const key = `${top.card?.id ?? top.kind}|${g.stack.length}`;
+    const passed = G.passes?.key === key ? G.passes.players : [];
+    const waiting = humans().filter((p) => p !== top.player && !passed.includes(p));
+    if (online.seat === top.player || passed.includes(online.seat)) {
+      return `<p class="fine">${waiting.length ? `Waiting for ${waiting.map((p) => pName(g, p)).join(', ')} to answer.` : 'Going ahead…'}</p>`;
+    }
+    return '<div class="actions"><button class="btn btn-primary" data-act="resolve-card">No answer: go ahead</button></div>';
   }
 
   function ratingBadge(name) {
@@ -613,8 +835,9 @@ export function createGameView(root) {
     const seats = Array.from({ length: g.players }, (_, p) => ({
       name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? (G.levels?.[p] || 'medium') : null,
     }));
-    G.result = recordGame(g, seats, G.rec || null);
-    persist();
+    G.result = recordGame(g, seats, G.rec || null, online ? `room-${online.code}-${online.room.created}` : undefined);
+    if (!online) persist();
+    backup();
   }
 
   function overPanel() {
@@ -626,8 +849,8 @@ export function createGameView(root) {
     return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(g.winner.summary)}</b>${g.bonusRound ? ` after ${g.bonusRound} bonus round${g.bonusRound === 1 ? '' : 's'}` : ''}</p>
       ${rows ? `<table class="result-table"><tr><th>Place</th><th>Player</th><th class="num">Rating</th></tr>${rows}</table>` : ''}
       ${untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
-      <p class="fine">This game is saved on this device${G.result ? '' : ' (saving…)'}.</p>
-      <div class="actions"><button class="btn btn-primary" data-act="new">New game</button></div></div>`;
+      <p class="fine">This game is saved on this device${G.result ? '' : ' (saving…)'}${currentUser() ? ' and backed up to your account' : ''}.</p>
+      <div class="actions">${online ? '<button class="btn btn-primary" data-act="online-leave">Leave the room</button>' : '<button class="btn btn-primary" data-act="new">New game</button>'}</div></div>`;
   }
 
   // ----- special cards ------------------------------------------------------------
@@ -683,8 +906,8 @@ export function createGameView(root) {
   function handsPanel() {
     const g = G.g;
     const count = (p) => (G.info?.hands === false ? '' : ` · ${handSize(g, p)}`);
-    const buttons = Array.from({ length: g.players }, (_, p) => (isAI(p)
-      ? `<span class="btn btn-small" aria-disabled="true">${pName(g, p)} (AI)${count(p)}</span>`
+    const buttons = Array.from({ length: g.players }, (_, p) => (isAI(p) || (online && p !== online.seat)
+      ? `<span class="btn btn-small" aria-disabled="true">${pName(g, p)}${isAI(p) ? ' (AI)' : ''}${count(p)}</span>`
       : `<button class="btn btn-small${viewer === p ? ' on' : ''}" data-act="view-hand" data-p="${p}">${pName(g, p)}${count(p)}</button>`)).join('');
     let body = '<p class="fine">Hands are secret: tap your name only when the others can\'t see the screen.</p>';
     if (viewer !== null) {
@@ -771,6 +994,14 @@ export function createGameView(root) {
     if (awaitingDraw(g)) return drawPanel();
     const f = currentFaction(g);
     if (g.phase !== 'battle' && f !== null && isAI(playerOf(g, f))) return aiPanel(g, f);
+    if (online && g.phase !== 'battle' && f !== null && playerOf(g, f) !== online.seat) {
+      return `<div class="panel"><p>Waiting for <b>${pName(g, playerOf(g, f))}</b> (${facName(g, f)})…</p>${onlineBar()}</div>`;
+    }
+    if (online && g.phase === 'battle' && playerOf(g, g.battle.attacker) !== online.seat && !isAI(playerOf(g, g.battle.attacker))) {
+      const b = g.battle;
+      return `<div class="panel"><p>${facName(g, b.attacker)} attacks ${esc(B().SPACES.get(b.to).name)}${playerOf(g, b.defender) === online.seat ? ' (yours)' : ''}.</p>
+        ${b.last ? diceView(b.last) : ''}<p class="fine">You can play battle cards from your hand below when they apply.</p></div>`;
+    }
     return { actions: actionsPanel, battle: battlePanel, mobilize: mobilizePanel }[g.phase]();
   }
 
@@ -786,12 +1017,12 @@ export function createGameView(root) {
       if (soloHuman() !== null) viewer = soloHuman();
       else if (ap !== lastActivePlayer) { if (lastActivePlayer !== null && !isAI(ap)) viewer = null; lastActivePlayer = ap; }
       side = `${header()}
-        ${error ? `<div class="panel error">${esc(error)}</div>` : ''}
+        ${error ? `<div class="panel error">${esc(error)}</div>` : ''}${onlineError ? `<div class="panel error">${esc(onlineError)}</div>` : ''}
         ${cardPlay ? cardPlayPanel() : ''}
         ${mainPanel(g)}
         ${handsPanel()}${G.info?.scores === false ? '' : trackerPanel() + scorePanel()}${G.info?.log === false ? '' : logPanel()}
         <div class="map-tools"><button class="link" data-act="new">Abandon this game and start a new one</button></div>`;
-    } else side = G.draft ? draftPanel() : setupPanel();
+    } else side = G.draft ? draftPanel() : online ? lobbyPanel() : setupPanel();
 
     const sp = (id) => (g ? g.spaces[id] : null);
     const arrow = g?.phase === 'battle' ? { from: g.battle.from, to: g.battle.to } : (from && target ? { from, to: target } : null);
@@ -827,7 +1058,6 @@ export function createGameView(root) {
 
   // ----- the computer's moves ---------------------------------------------------------
   let aiTimer = null;
-  let humanWindow = null; // the battle a human defender has let go ahead
   const battleKey = (g) => `${g.round}|${g.drawn}|${g.battle.from}|${g.battle.to}|${g.battle.startAtt}`;
 
   function aiDraftPick(d) {
@@ -839,6 +1069,7 @@ export function createGameView(root) {
 
   // The next thing the computer does, as a function, or null when a person is up.
   function nextAutomatic() {
+    if (online && !isHostMe()) return null; // the host's device plays the AI seats and draws turn cards
     if (G.draft) {
       const d = G.draft;
       return isAI(d.players[d.picks.length]) ? () => pick(aiDraftPick(d)) : null;
@@ -846,7 +1077,7 @@ export function createGameView(root) {
     const g = G.g;
     if (!g || g.phase === 'over' || cardPlay) return null;
     if (awaitingDraw(g)) {
-      if (!(G.types || []).includes('ai') || humans().length >= 2) return null;
+      if (!online && (!(G.types || []).includes('ai') || humans().length >= 2)) return null;
       return () => { activeFaction(g); G.rec?.actions.push({ type: 'draw' }); undo = []; persist(); };
     }
     if (g.phase === 'battle' && !g.stack.length) {
@@ -854,7 +1085,7 @@ export function createGameView(root) {
       const defP = playerOf(g, b.defender);
       if (isAI(playerOf(g, b.attacker)) && !isAI(defP) && g.cards.hands[defP].length) {
         // Give the human defender a chance to play cards before the AI rolls or applies losses.
-        if (b.rounds === 0 && !b.pending && !b.won && humanWindow !== battleKey(g)) return null;
+        if (b.rounds === 0 && !b.pending && !b.won && G.humanWindow !== battleKey(g)) return null;
         if (b.pending) {
           const a = aiAction(g, isAI);
           return a && a.type !== 'resolve' ? () => aiAct(a) : null;
@@ -922,7 +1153,9 @@ export function createGameView(root) {
     aiTimer = setTimeout(() => {
       aiTimer = null;
       if (!root.isConnected || root.hidden) return; // resumes when the Game tab is shown again
-      next();
+      // Decide again now: the game may have changed (an online update) since this was scheduled.
+      const now = nextAutomatic();
+      if (now) now();
       render();
     }, AI_SPEEDS[G.aiSpeed ?? 1].ms);
   }
@@ -947,6 +1180,7 @@ export function createGameView(root) {
     if (!el) return;
     const g = G.g;
     const a = el.dataset.act;
+    if (!mayAct(a, el)) { error = waitingFor() ? `Waiting for ${waitingFor()}.` : 'Not your move.'; render(); return; }
     switch (a) {
       case 'zoom': G.zoom = Number(el.dataset.z); persist(); break;
       case 'setup-players': G.setup.players = Number(el.dataset.n); persist(); break;
@@ -963,6 +1197,19 @@ export function createGameView(root) {
       }
       case 'setup-name': return;
       case 'setup-level': return;
+      case 'online-name': case 'online-code': return;
+      case 'online-signin': signIn().catch((err) => { onlineError = err.message; render(); }); return;
+      case 'online-signout': signOut(); return;
+      case 'online-create': onlineError = ''; hostRoom().catch((err) => { onlineError = err.message; render(); }); return;
+      case 'online-join': {
+        onlineError = '';
+        const code = cleanCode(joinCode);
+        if (code.length < 5) { onlineError = 'Type the 5-letter room code.'; break; }
+        joinByCode(code).catch((err) => { onlineError = err.message; render(); });
+        return;
+      }
+      case 'online-start': if (isHostMe() && roomFull(online.room)) startRoom(); break;
+      case 'online-leave': leaveOnline(); break;
       case 'export-games': {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }));
@@ -973,13 +1220,14 @@ export function createGameView(root) {
       }
       case 'setup-type': { const t = G.setup.types || []; t[Number(el.dataset.p)] = el.dataset.v; G.setup.types = t; persist(); break; }
       case 'ai-speed': G.aiSpeed = Number(el.dataset.i); persist(); break;
-      case 'let-roll': humanWindow = battleKey(g); break;
+      case 'let-roll': G.humanWindow = battleKey(g); persist(); break;
       case 'setup-info': G.setup.info = { ...infoDefaults(), ...(G.setup.info || {}), [el.dataset.k]: el.dataset.v === '1' }; persist(); break;
       case 'draft-ready': G.draft.ready = true; persist(); break;
       case 'deal': deal(); break;
       case 'pick': pick(el.dataset.id); break;
       case 'abandon': G.draft = null; persist(); break;
       case 'new':
+        if (online) { if (confirm('Leave this online game?')) leaveOnline(); break; }
         if (g && g.phase !== 'over' && !confirm('Abandon this game?')) return;
         clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; G.levels = null; G.rec = null; G.result = null; thinking = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
         break;
@@ -1040,7 +1288,17 @@ export function createGameView(root) {
         break;
       }
       case 'step': placeStep = el.dataset.n === 'all' ? 'all' : Number(el.dataset.n); break;
-      case 'resolve-card': act({ type: 'resolveCard' }); break;
+      case 'resolve-card': {
+        if (!online) { act({ type: 'resolveCard' }); break; }
+        const top = g.stack.at(-1);
+        const key = `${top.card?.id ?? top.kind}|${g.stack.length}`;
+        const passed = G.passes?.key === key ? G.passes.players : [];
+        G.passes = { key, players: [...new Set([...passed, online.seat])] };
+        const waiting = humans().filter((p) => p !== top.player && !G.passes.players.includes(p));
+        if (!waiting.length) act({ type: 'resolveCard' });
+        else persist();
+        break;
+      }
       case 'view-hand': { const p = Number(el.dataset.p); viewer = viewer === p ? null : p; break; }
       case 'hide-hand': viewer = null; break;
       case 'play-card': startCardPlay(viewer, Number(el.dataset.card), Number(el.dataset.f)); break;
@@ -1077,8 +1335,20 @@ export function createGameView(root) {
     if (a === 'amt-set') { amount = parseInt(e.target.value, 10) || 0; render(); }
   });
   root.addEventListener('input', (e) => {
+    if (e.target.dataset.act === 'online-code') joinCode = cleanCode(e.target.value);
+    if (e.target.dataset.act === 'online-name') transport()?.setName?.(e.target.value.trim() || 'Player');
     if (e.target.dataset.act === 'setup-name') { G.setup.names[Number(e.target.dataset.p)] = e.target.value; persist(); }
   });
+
+  // Firebase (if set up): restore sign-in, link the account, rejoin a room after a reload.
+  const rejoin = () => {
+    const code = sessionStorage.getItem('soi-online-room');
+    if (code && !online && transport()?.me()) joinByCode(code).catch(() => sessionStorage.removeItem('soi-online-room'));
+  };
+  if (cloudConfigured()) {
+    initCloud();
+    onUser((u) => { if (u) { linkAccount(u); rejoin(); } else if (root.isConnected) render(); });
+  } else if (useLocalRooms) rejoin();
 
   render();
   return { render };

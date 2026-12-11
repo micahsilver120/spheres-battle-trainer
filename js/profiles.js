@@ -61,7 +61,7 @@ export const gameWeight = (players) => (players >= 5 ? 0.5 : 1);
  * seats[p] = { name, type: 'human' | 'ai', level }. rec = { opts, actions } (the full move list).
  * Returns per player: place, and for tracked people the rating before and after.
  */
-export function recordGame(g, seats, rec) {
+export function recordGame(g, seats, rec, id) {
   const { place } = playerPlaces(g);
   const people = seats.map((s) => (s.type === 'human' ? getOrCreateProfile(s.name) : null));
   const before = seats.map((s, p) => (people[p] ? { ...people[p].rating } : aiRating(s.level)));
@@ -75,7 +75,7 @@ export function recordGame(g, seats, rec) {
   }));
   people.forEach((pr, p) => { if (pr) pr.rating = { ...after[p], games: (pr.rating.games || 0) + 1 }; });
   db.games.push({
-    id: `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    id: id || `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     date: new Date().toISOString(),
     board: g.board,
     players: g.players,
