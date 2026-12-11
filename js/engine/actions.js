@@ -102,7 +102,9 @@ export function takeControl(state, f, id, units, { annex = false } = {}) {
   if (prev === f) { state.spaces[id].units += units; return; }
   state.spaces[id] = { owner: f, units };
   const sp = board(state).SPACES.get(id);
-  if (sp.capital) state.cardHolder[id] = f;
+  // Only start-location cards that were dealt are in play; the rest were removed from the game.
+  // Conquering another faction's original start territory takes its card.
+  if (sp.capital && id in state.cardHolder) state.cardHolder[id] = f;
   if (sp.poi && !annex) {
     const card = drawCard(state, playerOf(state, f));
     log(state, `${fname(state, f)} reaches ${sp.name}: ${playerName(state, playerOf(state, f))} draws a special card${card ? '' : ' (deck empty)'}`);

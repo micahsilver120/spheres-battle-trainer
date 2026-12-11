@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mobilizationCount,
+import { takeControl, mobilizationCount,
   newGame, applyAction, legalActions, activeFaction, autoBattle, cloneState, unitsOn, ownerOf,
   finalStandings, nextRandom, startCardsOf, newTurn, canAct, cardOptions, defaultParams,
 } from '../js/engine/index.js';
@@ -34,14 +34,20 @@ test('move: into an empty or own connected space, keeping 1 on a territory', () 
   assert.equal(g.turn, null);
 });
 
-test('moving onto a point of interest draws a special card; a capital takes its start card', () => {
+test('moving onto a point of interest draws a special card; a dealt capital takes its start card', () => {
   const g = position([['fra', 0, 3]]);
   assert.ok(SPACES.get('ibe').poi);
   applyAction(g, { type: 'move', from: 'fra', to: 'ibe', units: 1 });
   assert.equal(g.cards.hands[0].length, 1);
+  // Berlin's card was never dealt: it is out of the game, so taking Berlin gives no card.
   const h = position([['fra', 0, 3]]);
   applyAction(h, { type: 'move', from: 'fra', to: 'ger', units: 1 });
-  assert.deepEqual(startCardsOf(h, 0), ['ger']);
+  assert.deepEqual(startCardsOf(h, 0), []);
+  // Berlin was faction 1's start: taking it takes faction 1's card.
+  const k = position([['fra', 0, 3]]);
+  k.cardHolder.ger = 1;
+  applyAction(k, { type: 'move', from: 'fra', to: 'ger', units: 1 });
+  assert.deepEqual(startCardsOf(k, 0), ['ger']);
 });
 
 test('sea zones can be emptied; sea to sea move gives a bonus action that must end at sea', () => {
@@ -205,7 +211,7 @@ test('a tie for first goes to bonus rounds, tied factions get 3 more units', asy
       if (g.phase === 'mobilize' && g.bonusFactions.length && g.mobilize.index === 0 && !g.mobilize.placedAny) {
         const f = g.mobilize.order[0];
         const base = mobilizationCount({ ...g, bonusFactions: [] }, f);
-        assert.equal(g.mobilize.remaining, base + (g.bonusFactions.includes(f) ? 3 : 0));
+        assert.equal(mobilizationCount(g, f) - base, g.bonusFactions.includes(f) ? 3 : 0);
         sawBonusMobilization = true;
       }
       applyAction(g, aiAction(g, () => true));
@@ -224,4 +230,18 @@ test('a game replays exactly from its seed and actions', () => {
   const a = randomGame(99, [0, 1, 2, 3, 4]);
   const b = randomGame(99, [0, 1, 2, 3, 4]);
   assert.deepEqual(a, b);
+});
+
+test('only dealt start-location cards count: taking an unchosen capital gives no card', () => {
+  const g = newGame({ players: [0, 1], seed: 4, board: 'original', starts: ['seus', 'wrus'] });
+  const B = getBoard('original');
+  const free = B.CAPITALS.find((c) => !['seus', 'wrus'].includes(c));
+  g.spaces[free] = { owner: 0, units: 1 };
+  takeControl(g, 0, free, 2); // reinforce: no change
+  delete g.spaces[free];
+  takeControl(g, 0, free, 2);
+  assert.deepEqual(startCardsOf(g, 0), ['seus']);
+  takeControl(g, 0, 'wrus', 3); // conquering the other faction's start takes its card
+  assert.deepEqual(startCardsOf(g, 0).sort(), ['seus', 'wrus']);
+  assert.deepEqual(startCardsOf(g, 1), []);
 });
