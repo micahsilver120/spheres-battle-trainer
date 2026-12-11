@@ -11,6 +11,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { availableParallelism } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { newRating, rateGame, toElo } from '../js/engine/ratings.js';
 
 const ROOT = new URL('../', import.meta.url);
 const GAMES_FILE = new URL('reports/strength-games.jsonl', ROOT);
@@ -42,7 +43,7 @@ function planGame(i) {
 
 // ----- worker: plays one game at a time ----------------------------------------------------
 async function workerMain() {
-  const { newGame, applyAction, activeFaction } = await import('../js/engine/index.js');
+  const { newGame, applyAction, activeFaction, playerPlaces } = await import('../js/engine/index.js');
   const { mixedAction } = await import('../js/engine/search.js');
   parentPort.on('message', (plan) => {
     const t0 = Date.now();
@@ -56,7 +57,8 @@ async function workerMain() {
     const w = g.winner;
     const winners = w?.winnerPlayer != null ? [w.winnerPlayer]
       : [...new Set((w?.tied || []).map((f) => players[f]))];
-    parentPort.postMessage({ ...plan, winners, secs: Math.round((Date.now() - t0) / 100) / 10 });
+    const { place } = playerPlaces(g);
+    parentPort.postMessage({ ...plan, winners, places: place, bonusRounds: g.bonusRound, secs: Math.round((Date.now() - t0) / 100) / 10 });
   });
 }
 
@@ -105,13 +107,32 @@ export function writeReport(games) {
   const elo = Object.fromEntries(LEVEL_IDS.map((l) => [l, 1000 + Math.round(400 * Math.log10(s[l]))]));
   const predicted = (a, b) => 1 / (1 + 10 ** ((elo[b] - elo[a]) / 400));
 
+  // Plackett-Luce ratings from every finishing place (the system player profiles will use).
+  // Each seat plays at its level's rating; a level's rating moves by the sum of its seats' changes.
+  const pl = Object.fromEntries(LEVEL_IDS.map((l) => [l, newRating()]));
+  for (const g of games) {
+    if (!g.places) continue;
+    const seats = g.levels.map((l) => pl[l]);
+    const after = rateGame(seats, g.places, weightOf(g));
+    const next = Object.fromEntries(LEVEL_IDS.map((l) => [l, { ...pl[l] }]));
+    g.levels.forEach((l, i) => {
+      next[l].mu += after[i].mu - seats[i].mu;
+      next[l].sigma *= after[i].sigma / seats[i].sigma;
+      next[l].games = (next[l].games || 0) + 1;
+    });
+    Object.assign(pl, next);
+  }
+  const plElo = Object.fromEntries(LEVEL_IDS.map((l) => [l, toElo(pl[l], pl.low.mu)]));
+
   const lines = [];
   const totalHours = games.reduce((t, g) => t + g.secs, 0) / 3600;
   lines.push('# AI strength tournament', '');
   lines.push(`${games.length} games so far (${totalHours.toFixed(1)} hours of computer time), original board. 5-player games count half in the combined numbers.`, '');
   lines.push('Levels: **Easy**, **Medium** and **Hard** are the search AI with more simulated games per decision. **Rules** is the plain rule AI, kept only as a fixed baseline to measure against.', '');
-  lines.push('## Rating', '', 'On the chess Elo scale, with Easy at 1000. A gap of 120 means the stronger one wins 2 games in 3 head to head; 240 means 4 in 5.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
+  lines.push('## Head-to-head rating (wins only)', '', 'Used to check the 2-in-3 target. On the chess Elo scale, with Easy at 1000. A gap of 120 means the stronger one wins 2 games in 3 head to head; 240 means 4 in 5.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
   for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${elo[a]} | ${a === 'low' ? '' : pct(predicted(a, 'low'))} | ${a === 'medium' ? '' : pct(predicted(a, 'medium'))} | ${a === 'high' ? '' : pct(predicted(a, 'high'))} |`);
+  lines.push('', '## Rating from finishing places (Plackett-Luce)', '', 'Uses every finishing place, not just wins; the same system player profiles will use. Easy = 1000. This is the rating shown on the Game page.', '', '| Level | Rating | Uncertainty (±) | Seats played |', '|---|---:|---:|---:|');
+  for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${plElo[a]} | ${Math.round(2 * pl[a].sigma * 400 / (Math.LN10 * Math.SQRT2 * (25 / 6)))} | ${pl[a].games || 0} |`);
   lines.push('', 'Target: Medium beats Easy 2 games in 3, Hard beats Medium 2 in 3 (so Hard beats Easy about 4 in 5).', '');
   const table = (title, m, note) => {
     lines.push(`## ${title}`, '', note, '', `| Row beats column | ${LEVEL_IDS.map((l) => LEVEL_NAMES[l]).join(' | ')} |`, `|---|${LEVEL_IDS.map(() => '---:').join('|')}|`);
@@ -136,11 +157,11 @@ export function writeReport(games) {
   // Once there are enough games, the app shows these measured ratings.
   if (games.length >= 50) {
     writeFileSync(new URL('js/engine/level-ratings.js', ROOT), `// Elo rating of each AI level, Easy = 1000 (the chess scale: +120 wins 2 games in 3).
-// Measured by tools/tournament.mjs from ${games.length} games; it rewrites this file.
-export const LEVEL_RATINGS = ${JSON.stringify({ measured: true, games: games.length, ...elo })};
+// Plackett-Luce ratings (every finishing place) measured by tools/tournament.mjs from ${games.length} games; it rewrites this file.
+export const LEVEL_RATINGS = ${JSON.stringify({ measured: true, games: games.length, ...plElo })};
 `);
   }
-  return { elo };
+  return { elo, plElo };
 }
 
 // ----- main ----------------------------------------------------------------------------------
@@ -171,8 +192,8 @@ async function main() {
       appendFileSync(GAMES_FILE, `${JSON.stringify(r)}\n`);
       games.push(r);
       finished++;
-      const { elo } = writeReport(games);
-      console.log(`game ${r.i} (${r.setup}: ${r.levels.join(' v ')}) won by ${r.winners.map((p) => r.levels[p]).join('+') || '?'} in ${r.secs}s · ratings ${LEVEL_IDS.map((l) => `${l} ${elo[l]}`).join(', ')}`);
+      const { plElo } = writeReport(games);
+      console.log(`game ${r.i} (${r.setup}: ${r.levels.join(' v ')}) won by ${r.winners.map((p) => r.levels[p]).join('+') || '?'} in ${r.secs}s · ratings ${LEVEL_IDS.map((l) => `${l} ${plElo[l]}`).join(', ')}`);
       feed();
     });
     w.on('error', (e) => { console.error('worker error', e); resolve(); });

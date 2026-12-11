@@ -39,7 +39,7 @@ export function factionsPerPlayer(players) {
 export const factionName = (state, f) => state.factions[f]?.name ?? FACTION_NAMES[f];
 export const playerName = (state, p) => state.playerNames?.[p] || `Player ${p + 1}`;
 
-export function newGame({ players, seed = 1, starts, chooseStart, rounds, board = DEFAULT_BOARD, factionNames, playerNames } = {}) {
+export function newGame({ players, seed = 1, starts, chooseStart, rounds, board = DEFAULT_BOARD, factionNames, playerNames, optionalTiebreak = false } = {}) {
   const B = getBoard(board);
   if (!players || players.length < 2 || players.length > 8) throw new Error('2 to 8 factions');
   const n = players.length;
@@ -59,6 +59,10 @@ export function newGame({ players, seed = 1, starts, chooseStart, rounds, board 
     battle: null,
     mobilize: null,
     winner: null,
+    // Ties for first after the last round: bonus rounds, tied factions +3 units each (rulebook).
+    optionalTiebreak, // the rulebook's optional tiebreaker: production, then oil fields
+    bonusRound: 0, // how many bonus rounds have been played
+    bonusFactions: [], // factions tied for first, placing 3 bonus units this round
     log: [],
     // Special cards: a shared deck, one hand per player (players own the cards, not factions).
     cards: { deck: [], discard: [], hands: {}, table: [], nextId: 1 },
@@ -156,8 +160,13 @@ export const isAlive = (state, f) => spacesOf(state, f).length > 0;
 // Units a faction places in mobilization (special-card discards not modelled).
 export function mobilizationCount(state, f) {
   if (!territoriesOf(state, f).length) return 0;
-  return productionUnits(production(state, f)) + startCardsOf(state, f).length + spheresOf(state, f).length;
+  return productionUnits(production(state, f)) + startCardsOf(state, f).length + spheresOf(state, f).length
+    + (state.bonusFactions?.includes(f) ? BONUS_ROUND_UNITS : 0);
 }
+
+export const BONUS_ROUND_UNITS = 3;
+/** The rules set no limit on bonus rounds; simulations need one. After this many the optional tiebreaker decides. */
+export const MAX_BONUS_ROUNDS = 10;
 
 export function summary(state, f) {
   return {

@@ -367,7 +367,7 @@ export function createGameView(root) {
     }
     const deck = (g.phase === 'actions' && g.turn) || g.phase === 'battle'
       ? `<div class="fine deckline">Turn deck: ${deckCounts(g)}</div>` : '';
-    return `<div class="gamebar"><div class="fine">Round ${g.round} of ${g.rounds} · ${phase}</div>${who}${deck}</div>`;
+    return `<div class="gamebar"><div class="fine">${g.bonusRound && g.round > g.rounds ? `Bonus round ${g.round - g.rounds} (tie for first: tied factions +3 units)` : `Round ${g.round} of ${g.rounds}`} · ${phase}</div>${who}${deck}</div>`;
   }
 
   function drawPanel() {

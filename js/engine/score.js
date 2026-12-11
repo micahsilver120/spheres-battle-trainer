@@ -45,3 +45,29 @@ export function finalStandings(state, { optionalTiebreak = false } = {}) {
       : `tie between ${top.map((r) => r.name).join(', ')}: bonus rounds`;
   return result;
 }
+
+/**
+ * Finishing places of the players (not factions). A player is ranked by their best faction;
+ * if two players' best factions tie on every scoring key, their second-best decide, and so on.
+ * Returns place[player] (1 = first; tied players share a place) and the ordered player list.
+ */
+export function playerPlaces(state) {
+  const rows = standings(state);
+  // The rulebook's keys; the optional tiebreaker's too when it is in use.
+  const keys = state.optionalTiebreak || state.optionalTiebreakUsed ? [...KEYS, 'production', 'oil'] : KEYS;
+  const keyOf = (r) => keys.map((k) => r[k]);
+  const cmp = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return b[i] - a[i]; return 0; };
+  const byPlayer = Array.from({ length: state.players }, (_, p) => rows.filter((r) => r.player === p).map(keyOf).sort(cmp));
+  const cmpPlayers = (p, q) => {
+    const a = byPlayer[p]; const b = byPlayer[q];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if (!a[i]) return 1; if (!b[i]) return -1;
+      const c = cmp(a[i], b[i]); if (c) return c;
+    }
+    return 0;
+  };
+  const order = Array.from({ length: state.players }, (_, p) => p).sort(cmpPlayers);
+  const place = [];
+  order.forEach((p, i) => { place[p] = i > 0 && cmpPlayers(order[i - 1], p) === 0 ? place[order[i - 1]] : i + 1; });
+  return { place, order };
+}

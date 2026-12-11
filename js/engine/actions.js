@@ -23,7 +23,7 @@ import { getBoard } from '../board.js';
 import { nextRandom } from './rng.js';
 import {
   log, ownerOf, unitsOn, spacesOf, startRound, placeUnits, mobilizingFaction, factionName, playerName,
-  playerOf, drawCard,
+  playerOf, drawCard, MAX_BONUS_ROUNDS, BONUS_ROUND_UNITS,
 } from './game.js';
 import { finalStandings } from './score.js';
 import { CARD_HANDLERS } from './cards.js';
@@ -72,8 +72,22 @@ export function endTurn(state) {
 function endRound(state) {
   log(state, 'Round over');
   if (state.round >= state.rounds) {
+    // Rulebook: a tie for first between different players' factions goes to bonus rounds,
+    // where each tied faction places 3 extra units, until one faction ends a round first.
+    const capped = state.bonusRound >= MAX_BONUS_ROUNDS;
+    const result = finalStandings(state, { optionalTiebreak: state.optionalTiebreak || capped });
+    if (result.bonusRounds && !capped) {
+      state.bonusRound = (state.bonusRound || 0) + 1;
+      state.bonusFactions = result.tied;
+      log(state, `Tie for first: bonus round ${state.bonusRound} (${result.tied.map((f) => fname(state, f)).join(', ')} place ${BONUS_ROUND_UNITS} bonus units)`);
+      state.round++;
+      startRound(state);
+      return;
+    }
+    if (capped) state.optionalTiebreakUsed = true; // the rules have no limit; see MAX_BONUS_ROUNDS
     state.phase = 'over';
-    state.winner = finalStandings(state);
+    state.bonusFactions = [];
+    state.winner = result;
     log(state, `Game over: ${state.winner.summary}`);
     return;
   }

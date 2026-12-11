@@ -7,6 +7,7 @@
 import { getBoard } from '../board.js';
 import { createSolver, DEFAULT_RULES } from '../combat.js';
 import { ownerOf, unitsOn, playerOf, mobilizingFaction, territoriesOf } from './game.js';
+import { playerPlaces } from './score.js';
 import { legalActions, applyAction, activeFaction, movable, canAct } from './actions.js';
 import { aiAction, spaceValue, placementScore } from './ai.js';
 
@@ -60,7 +61,7 @@ function guessWorld(state, player, rand) {
 
 const everyone = () => true;
 
-/** Play to the end with the rule AI on every side. Returns `player`'s result, 0 to ~1.2. */
+/** Play to the end with the rule AI on every side. Returns `player`'s result (see outcome). */
 export function playout(s, player) {
   // Nobody reads the errors of a simulated game, and stack traces are costly.
   const limit = Error.stackTraceLimit;
@@ -78,22 +79,19 @@ export function playout(s, player) {
   return outcome(s, player);
 }
 
-// A win counts 1, a shared tie its share; a little credit for spheres and capitals held
-// steadies the averages without outweighing a win.
-function outcome(s, player) {
-  const w = s.winner;
-  let v = 0;
-  if (w) {
-    if (w.winnerPlayer === player) v = 1;
-    else if (w.bonusRounds) {
-      const tiedPlayers = new Set(w.tied.map((f) => playerOf(s, f)));
-      if (tiedPlayers.has(player)) v = 1 / tiedPlayers.size;
-    }
-  }
-  const mine = (w?.standings || []).filter((r) => r.player === player);
-  const spheres = Math.max(0, ...mine.map((r) => r.spheres));
-  const capitals = mine.reduce((t, r) => t + r.capitals, 0);
-  return v + 0.04 * spheres + 0.01 * capitals;
+// How a simulated game went for `player`: mostly their finishing place (first 1, last 0, tied
+// players share the average), plus a bonus for finishing first. Aiming for a good place, not
+// only a win, keeps the AI from long-shot gambles a person wouldn't take.
+export const FIRST_PLACE_BONUS = 1;
+export function outcome(s, player) {
+  const { place } = playerPlaces(s);
+  const n = s.players;
+  const mine = place[player];
+  const tiedWithMe = place.filter((x) => x === mine).length;
+  const avgPos = mine + (tiedWithMe - 1) / 2; // tied players share the places they cover
+  const placeScore = n > 1 ? (n - avgPos) / (n - 1) : 1;
+  const firstBonus = mine === 1 ? FIRST_PLACE_BONUS / tiedWithMe : 0;
+  return placeScore + firstBonus;
 }
 
 // ----- which options to try -----------------------------------------------------------

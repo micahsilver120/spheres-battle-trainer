@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import { mobilizationCount,
   newGame, applyAction, legalActions, activeFaction, autoBattle, cloneState, unitsOn, ownerOf,
   finalStandings, nextRandom, startCardsOf, newTurn, canAct, cardOptions, defaultParams,
 } from '../js/engine/index.js';
@@ -180,14 +180,44 @@ function randomGame(seed, players, board, { cards = true, played = new Set() } =
 
 test('random games run to the end without breaking any rule', () => {
   const played = new Set();
+  let bonusSeen = false;
   for (let seed = 1; seed <= 25; seed++) {
     const players = seed % 2 ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 0, 1];
     const g = randomGame(seed, players, seed % 3 ? 'original' : 'updated', { played });
     assert.equal(g.phase, 'over');
-    assert.equal(g.round, g.rounds);
+    assert.equal(g.round, g.rounds + g.bonusRound); // ties for first play bonus rounds (rulebook)
+    if (g.bonusRound) bonusSeen = true;
+    assert.ok(!g.winner.bonusRounds); // a game only ends once the tie is broken
     assert.ok(g.winner && g.winner.standings.length === players.length);
     assert.equal(activeFaction(g), null);
   }
+  void bonusSeen;
+});
+
+test('a tie for first goes to bonus rounds, tied factions get 3 more units', async () => {
+  const { aiAction } = await import('../js/engine/ai.js');
+  // Find a game that ties after the last round.
+  for (let seed = 1; seed < 400; seed++) {
+    const g = newGame({ players: [0, 1, 2, 3], seed, board: 'original' });
+    let sawBonusMobilization = false;
+    for (let i = 0; i < 50000 && g.phase !== 'over'; i++) {
+      if (g.phase === 'actions' && !g.turn && !g.stack.length) { activeFaction(g); continue; }
+      if (g.phase === 'mobilize' && g.bonusFactions.length && g.mobilize.index === 0 && !g.mobilize.placedAny) {
+        const f = g.mobilize.order[0];
+        const base = mobilizationCount({ ...g, bonusFactions: [] }, f);
+        assert.equal(g.mobilize.remaining, base + (g.bonusFactions.includes(f) ? 3 : 0));
+        sawBonusMobilization = true;
+      }
+      applyAction(g, aiAction(g, () => true));
+    }
+    if (g.bonusRound) {
+      assert.ok(sawBonusMobilization);
+      assert.equal(g.round, g.rounds + g.bonusRound);
+      assert.ok(g.winner.winnerPlayer !== null || g.optionalTiebreakUsed);
+      return;
+    }
+  }
+  assert.fail('no tied game found to test');
 });
 
 test('a game replays exactly from its seed and actions', () => {
