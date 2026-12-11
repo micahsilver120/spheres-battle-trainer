@@ -212,21 +212,27 @@ main:has(#view-map:not([hidden])) { max-width: 1100px; }
 .tc small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
 
 /* ----- map ----- */
-.map-wrap { overflow-x: auto; margin: 0 -14px; -webkit-overflow-scrolling: touch; }
-.board { display: block; width: max(100%, 860px); height: auto; background: #1b1e23; border-radius: 0; }
-.sphere { opacity: .22; stroke-width: 46; stroke-linejoin: round; stroke-linecap: round; }
-.terr { cursor: pointer; }
-.terr .hit { fill: transparent; }
-.terr .body { stroke: rgba(0,0,0,.45); stroke-width: 1.5; }
-.terr .cap { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 1.5; }
-.terr .owner-ring { fill: none; stroke-width: 4; }
-.terr text { text-anchor: middle; pointer-events: none; }
-.terr .n { font-size: 14px; font-weight: 800; fill: #fff; paint-order: stroke; stroke: rgba(0,0,0,.55); stroke-width: 3px; }
-.terr .n.empty { opacity: .45; font-weight: 600; font-size: 12px; }
-.terr .ico { font-size: 9px; fill: #fff; opacity: .8; }
-.terr.sel .body, .terr.from .body { stroke: #fff; stroke-width: 3; }
-.terr.target .body { stroke: var(--att); stroke-width: 4; }
-.arrow { stroke: #fff; stroke-width: 3; stroke-dasharray: 6 4; }
+.map-wrap { overflow: auto; margin: 0 -14px; -webkit-overflow-scrolling: touch; }
+.board { display: block; height: auto; }
+.ocean { fill: #1b1e24; }
+.neutral { fill: #9a9da3; stroke: #1b1e24; stroke-width: .8; }
+.land { stroke: #1b1e24; stroke-width: .9; stroke-linejoin: round; cursor: pointer; }
+.land:hover { filter: brightness(1.12); }
+.land.sel, .land.from { stroke: #fff; stroke-width: 2.4; }
+.land.target { stroke: var(--att); stroke-width: 2.8; }
+.seazone { cursor: pointer; }
+.sea-ring { fill: rgba(255,255,255,.03); stroke: #e8e8e8; stroke-width: 1.6; stroke-dasharray: 5 3.5; }
+.seazone:hover .sea-ring { fill: rgba(255,255,255,.08); }
+.seazone.sel .sea-ring, .seazone.from .sea-ring { stroke: var(--accent); stroke-width: 2.6; stroke-dasharray: none; }
+.seazone.target .sea-ring { stroke: var(--att); stroke-width: 2.8; stroke-dasharray: none; }
+.wrap { font-size: 9px; font-weight: 800; fill: #f0a8e8; text-anchor: middle; pointer-events: none; }
+.labels text { text-anchor: middle; pointer-events: none; }
+.labels .val { font-size: 11px; font-weight: 800; fill: #fff; paint-order: stroke; stroke: rgba(0,0,0,.55); stroke-width: 2.5px; }
+.labels .ico { font-size: 6.5px; fill: #fff; paint-order: stroke; stroke: rgba(0,0,0,.6); stroke-width: 1.5px; }
+.badge { pointer-events: none; }
+.badge text { font-size: 10px; font-weight: 800; text-anchor: middle; }
+.arrow { stroke: #fff; stroke-width: 2.5; stroke-dasharray: 5 3; pointer-events: none; }
+.map-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
 .map-note { margin: 8px 0 10px; }
 .panel { background: var(--panel); border-radius: var(--radius); padding: 12px; margin-bottom: 10px; max-width: 640px; }
 .panel p { margin: 6px 0; font-size: 14px; }

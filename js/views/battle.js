@@ -23,7 +23,12 @@ export function createBattleView(root) {
     applied: false,
   };
 
-  const solver = () => createSolver(state.rules);
+  // A battle started from the map carries its own special-dice count (set by the
+  // combat situation, e.g. 2 when storming the beach); otherwise use the Rules menu.
+  const rules = () => (b.context && b.context.specialDice != null
+    ? { ...state.rules, specialDice: b.context.specialDice }
+    : state.rules);
+  const solver = () => createSolver(rules());
   const training = () => !!state.training.enabled;
 
   function setup(a, d, context = null) {
@@ -45,7 +50,7 @@ export function createBattleView(root) {
   function rollOne() {
     if (b.result) return;
     const before = solver().winProb(b.a, b.d);
-    const r = rollRound(b.a, b.d, { rules: state.rules, attDice: b.attDice ?? undefined, rng: cryptoRng });
+    const r = rollRound(b.a, b.d, { rules: rules(), attDice: b.attDice ?? undefined, rng: cryptoRng });
     b.round++;
     const after = r.winner === 'attacker' ? 1 : r.winner === 'defender' ? 0 : solver().winProb(r.a, r.d);
     b.log.unshift({
@@ -222,7 +227,7 @@ export function createBattleView(root) {
         <div class="vs">vs</div>
         ${counter('def', b.d, 'Defender')}
       </div>
-      ${b.context ? `<p class="context">From the map: ${esc(b.context.label)}</p>` : ''}
+      ${b.context ? `<p class="context">From the map: ${esc(b.context.label)}${b.context.situation ? ` · ${esc(b.context.situation)}, defender rolls ${b.context.specialDice} special ${b.context.specialDice === 1 ? 'die' : 'dice'}` : ''}</p>` : ''}
       ${oddsPanel()}
       ${diceChooser()}
       <div class="actions">
@@ -261,7 +266,7 @@ export function createBattleView(root) {
       render();
     }
     if (act === 'apply-map' && b.context) {
-      emit('apply-battle', { context: { ...b.context, startA: b.startA }, result: b.result, a: b.a, d: b.d });
+      emit('apply-battle', { context: { ...b.context, startA: b.startA }, result: b.result, a: b.a, d: b.d, bothWiped: !!b.last?.bothWiped });
       b.applied = true;
       render();
     }
