@@ -1,0 +1,73 @@
+# Project checklist
+
+Work goes top to bottom. Each item is committed on its own.
+
+## Done
+
+- [x] Combat math engine with exact odds and tests (`js/combat.js`)
+- [x] Battle simulator, live odds bar, guess-the-odds training, heat map, reference table
+- [x] GitHub Pages deploy (tests must pass first)
+- [x] Original board traced from the board photo: territories, sea zones, links
+- [x] Map tab draws the real board and checks that attacks are between connected spaces
+- [x] Rules summary (`RULES.md`)
+- [x] Game engine part 1: setup, start locations, mobilization, turn deck
+- [x] Game engine part 2: move, attack, annex, sea bonus action, local resistance, scoring
+
+## Map
+
+- [ ] Original board: move Colombia and Venezuela into Central America
+- [ ] Smoother borders on both boards (Congo and other complex borders)
+- [ ] Updated board (from the PDF): 79 territories, 20 spheres, 25 sea zones, links
+- [ ] Board choice: original by default, updated as an option per game
+- [ ] Your review of both boards (names, values, oil, compass, capitals, links) and my fixes
+
+## Playable game in the app
+
+- [ ] Hotseat play on the Map tab: new game setup, whose turn, legal moves highlighted
+- [ ] Battle flow inside a game, with exact odds shown for each attack and each round
+- [ ] Mobilization screen: units to place, placement order
+- [ ] Score panel: spheres, capitals, start cards, production, oil, turn deck
+- [ ] Sandbox mode: set up any position and play from it
+- [ ] Save and load games; replay a game from its seed and moves
+
+## Special cards (last step before AI training)
+
+72 cards, 34 kinds. Images are saved locally in `../soi-assets/` (not in this public repo).
+
+- [ ] Card data: name, count, timing (own turn / opponent's turn / combat / mobilization), effect
+- [ ] Deck, drawing (points of interest, Research, Diplomacy), hand, discard
+- [ ] Discard a card for +1 unit at mobilization
+- [ ] Card effects in the engine, each with tests
+- [ ] Card play in the app, including cards played on an opponent's turn (Intercept, Sub Strike, Anti-Air, Spark Unrest)
+
+Card counts read from the sheets:
+
+| Card | # | Card | # | Card | # |
+|---|---|---|---|---|---|
+| Air Supremacy | 3 | Diplomacy | 2 | Paradrop | 2 |
+| Anti-Air | 2 | Draft | 3 | Police State | 2 |
+| Arms Race | 2 | Drone | 2 | Research | 3 |
+| Bombard | 2 | Elite Unit | 2 | Resupply | 2 |
+| Carrier Support | 2 | Energy Sector | 1 | Revolution | 2 |
+| Cease Fire | 2 | Heavy Armor | 3 | Rocket Fire | 2 |
+| Charismatic Leader | 2 | ICBM | 2 | Sniper | 3 |
+| Combat Copter | 3 | Infrastructure | 2 | Spark Unrest | 2 |
+| Conspiracy | 2 | Intercept | 2 | Special Forces | 2 |
+| Conversion | 1 | Maritime Power | 2 | Sub Strike | 2 |
+| Convoy | 2 | Nuclear Missile | 2 | Surface | 2 |
+| | | Oil Boom | 2 | | |
+
+## AI
+
+- [ ] Rule-based AI using the exact odds (attack when the odds and the prize are good)
+- [ ] Practice mode: play against AI factions in the app
+- [ ] Search AI (Monte Carlo tree search) on top of the engine, with difficulty levels
+- [ ] Optional: learned AI trained by self-play, only if search is not strong enough
+
+## Balance testing
+
+- [ ] Command-line runner: thousands of AI games with no browser (`node tools/simulate.js`)
+- [ ] Reports: win rate by start location, sphere, faction count and board
+- [ ] Reports: how often each sphere is taken, average game length, card impact
+- [ ] Compare the original and updated boards
+- [ ] Try rule changes (production table, turn deck, special dice) and compare results
