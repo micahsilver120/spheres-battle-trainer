@@ -15,3 +15,8 @@ Needs Python with `shapely`, `numpy` and `scipy` (`python -m pip install shapely
 
 Which real countries make up each territory is set in `TERRITORY_COUNTRIES` in build.py.
 Land not listed there (most of Russia, the Caucasus) is split along the board's own borders.
+
+Version 2 cleanup: Mercator (true shapes) with one uniform scale for the whole map plus small local
+nudges toward board positions (so countries aren't stretched); only borders between territories;
+inlets closed, thin spits and small islands dropped; land kept out of the sea-zone circles (as on
+the board); pieces that poke into a neighbour are handed to that neighbour.
