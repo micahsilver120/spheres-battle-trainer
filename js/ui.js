@@ -31,3 +31,19 @@ export function heatColor(p) {
 }
 
 export const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+
+// Defender special dice, for trying out scenarios (Battle and Heat map tabs). In a game the
+// number comes from the situation: 1 when a territory is attacked from land (Fortified) or a
+// sea zone from land (Blockade), 2 when storming a beach from the sea, 0 in naval combat.
+export const SPECIAL_DICE_CHOICES = [
+  [0, '0', 'Naval combat'],
+  [1, '1', 'Fortified or blockade'],
+  [2, '2', 'Storming the beach'],
+];
+export function specialDiceControl(current, note = '') {
+  const label = SPECIAL_DICE_CHOICES.find(([n]) => n === current)?.[2] || '';
+  return `<div class="sd-control"><span class="setting-label">Defender special dice</span>
+    <div class="seg" role="radiogroup" aria-label="Defender special dice">${SPECIAL_DICE_CHOICES.map(([n, t, why]) =>
+      `<button role="radio" aria-checked="${n === current}" data-act="special-dice" data-value="${n}" title="${why}">${t}</button>`).join('')}</div>
+    <span class="fine">${label}${note ? ` · ${note}` : ''}</span></div>`;
+}

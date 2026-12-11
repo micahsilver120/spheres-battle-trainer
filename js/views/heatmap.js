@@ -1,7 +1,7 @@
 // Heat map: attacker win % for 1–15 attackers × 1–15 defenders.
 import { createSolver } from '../combat.js';
-import { state, on, emit } from '../store.js';
-import { pct, pctInt, num1, heatColor } from '../ui.js';
+import { state, on, emit, setRule } from '../store.js';
+import { pct, pctInt, num1, heatColor, specialDiceControl } from '../ui.js';
 
 const N = 15;
 
@@ -44,6 +44,7 @@ export function createHeatmapView(root) {
       body += '</tr>';
     }
     root.innerHTML = `
+      ${specialDiceControl(state.rules.specialDice)}
       <h2 class="sub">Attacker win % (fought to the end)</h2>
       <p class="fine">Rows are attackers, columns are defenders. Outlined cells are 45–55%.</p>
       <div class="heat-wrap"><table class="heat">${head}${body}</table></div>
@@ -52,6 +53,8 @@ export function createHeatmapView(root) {
   }
 
   root.addEventListener('click', (e) => {
+    const sd = e.target.closest('[data-act=special-dice]');
+    if (sd) { setRule('specialDice', Number(sd.dataset.value)); return; }
     const cell = e.target.closest('.hc');
     if (cell) {
       selected = [Number(cell.dataset.a), Number(cell.dataset.d)];

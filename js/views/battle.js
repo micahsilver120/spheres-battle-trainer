@@ -1,7 +1,7 @@
 // Battle simulator: roll rounds, live exact odds, battle log, "guess the odds" training.
 import { createSolver, rollRound, cryptoRng } from '../combat.js';
-import { state, save, on, emit } from '../store.js';
-import { esc, pct, num1, clamp } from '../ui.js';
+import { state, save, on, emit, setRule } from '../store.js';
+import { esc, pct, num1, clamp, specialDiceControl } from '../ui.js';
 
 const MIN = 1;
 const MAX = 40;
@@ -228,6 +228,7 @@ export function createBattleView(root) {
         ${counter('def', b.d, 'Defender')}
       </div>
       ${b.context ? `<p class="context">From the map: ${esc(b.context.label)}${b.context.situation ? ` · ${esc(b.context.situation)}, defender rolls ${b.context.specialDice} special ${b.context.specialDice === 1 ? 'die' : 'dice'}` : ''}</p>` : ''}
+      ${specialDiceControl(rules().specialDice, b.context?.specialDice != null ? 'set by the map; change it to compare' : '')}
       ${oddsPanel()}
       ${diceChooser()}
       <div class="actions">
@@ -240,7 +241,8 @@ export function createBattleView(root) {
       ${lastRollPanel()}
       ${trainingPanel()}
       <h2 class="sub">Battle log</h2>
-      ${logPanel()}`;
+      ${logPanel()}
+      <p class="fine">Numbers are troops in the fight. The troop that stays behind is not counted.</p>`;
   }
 
   // ----- events ------------------------------------------------------------
@@ -252,6 +254,11 @@ export function createBattleView(root) {
       const delta = act === 'inc' ? 1 : -1;
       if (el.dataset.side === 'att') setup(b.a + delta, b.d, b.round ? null : b.context);
       else setup(b.a, b.d + delta, b.round ? null : b.context);
+      return;
+    }
+    if (act === 'special-dice') {
+      const n = Number(el.dataset.value);
+      if (b.context?.specialDice != null) { b.context = { ...b.context, specialDice: n }; b.guess = null; render(); } else setRule('specialDice', n);
       return;
     }
     if (act === 'roll') { rollOne(); render(); }

@@ -35,31 +35,6 @@ document.querySelector('.tabs').addEventListener('click', (e) => {
 });
 
 // ----- rule settings ---------------------------------------------------------
-const settingsBtn = $('#settings-btn');
-const settings = $('#settings');
-settingsBtn.addEventListener('click', () => {
-  settings.hidden = !settings.hidden;
-  settingsBtn.setAttribute('aria-expanded', String(!settings.hidden));
-});
-
-function syncSettings() {
-  for (const group of settings.querySelectorAll('[data-setting]')) {
-    const current = String(state.rules[group.dataset.setting]);
-    for (const b of group.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.value === current));
-  }
-  const r = state.rules;
-  settingsBtn.textContent = `Rules: ${r.specialDice} special ${r.specialDice === 1 ? 'die' : 'dice'}`;
-}
-
-settings.addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-value]');
-  if (!b) return;
-  const name = b.closest('[data-setting]').dataset.setting;
-  setRule(name, name === 'specialDice' ? Number(b.dataset.value) : b.dataset.value);
-});
-on('rules', syncSettings);
-syncSettings();
-
 // ----- views -----------------------------------------------------------------
 const battle = createBattleView(views.battle);
 createMapView(views.map);
