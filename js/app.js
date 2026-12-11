@@ -1,6 +1,8 @@
 // Wires the tabs, rule settings and views together.
 import { state, on, setRule } from './store.js';
 import { createBattleView } from './views/battle.js';
+import { createHeatmapView } from './views/heatmap.js';
+import { createTableView } from './views/table.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -56,6 +58,8 @@ syncSettings();
 
 // ----- views -----------------------------------------------------------------
 const battle = createBattleView(views.battle);
+createHeatmapView(views.heat);
+createTableView(views.table);
 
 on('load-battle', ({ a, d, context }) => {
   battle.load(a, d, context);
