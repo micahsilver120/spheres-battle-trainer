@@ -1,0 +1,178 @@
+// Strength tournament: AI levels play each other in every setup, and the results say how
+// strong each level is. Runs on all but one CPU core; stop it any time (Ctrl+C) and run it
+// again to carry on: every finished game is saved to reports/strength-games.jsonl.
+//
+//   node tools/tournament.mjs                  run until stopped
+//   node tools/tournament.mjs --games 300      stop after 300 more games
+//   node tools/tournament.mjs --report         just rewrite the report from saved games
+//
+// Report: reports/strength.md (rewritten every few games).
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { availableParallelism } from 'node:os';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = new URL('../', import.meta.url);
+const GAMES_FILE = new URL('reports/strength-games.jsonl', ROOT);
+const REPORT_FILE = new URL('reports/strength.md', ROOT);
+
+export const LEVEL_IDS = ['rules', 'low', 'medium', 'high'];
+const LEVEL_NAMES = { rules: 'Rules (baseline)', low: 'Easy', medium: 'Medium', high: 'Hard' };
+// Every setup the user plays. weight: how much it counts in the combined numbers
+// (5-player games are rare for this group, so they count half).
+export const SETUPS = [
+  { id: '1v1-3', name: '1 vs 1, 3 factions each', players: 2, factions: 6, weight: 1 },
+  { id: '1v1-4', name: '1 vs 1, 4 factions each', players: 2, factions: 8, weight: 1 },
+  { id: '3p', name: '3 players, 2 factions each', players: 3, factions: 6, weight: 1 },
+  { id: '4p', name: '4 players, 2 factions each', players: 4, factions: 8, weight: 1 },
+  { id: '5p', name: '5 players, 1 faction each', players: 5, factions: 5, weight: 0.5 },
+];
+
+// The plan for game number i: which setup, and which level each player is. Deterministic, so a
+// rerun continues the same schedule. Levels are drawn so every mix turns up evenly.
+function planGame(i) {
+  const setup = SETUPS[i % SETUPS.length];
+  let x = (i * 2654435761 + 12345) >>> 0;
+  const rand = () => { x = (x + 0x6d2b79f5) >>> 0; let t = Math.imul(x ^ (x >>> 15), x | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  let levels;
+  do levels = Array.from({ length: setup.players }, () => LEVEL_IDS[Math.floor(rand() * LEVEL_IDS.length)]);
+  while (new Set(levels).size === 1); // a game where everyone is the same level teaches nothing here
+  return { i, setup: setup.id, board: 'original', seed: 100000 + i, levels };
+}
+
+// ----- worker: plays one game at a time ----------------------------------------------------
+async function workerMain() {
+  const { newGame, applyAction, activeFaction } = await import('../js/engine/index.js');
+  const { mixedAction } = await import('../js/engine/search.js');
+  parentPort.on('message', (plan) => {
+    const t0 = Date.now();
+    const setup = SETUPS.find((s) => s.id === plan.setup);
+    const players = Array.from({ length: setup.factions }, (_, f) => f % setup.players);
+    const g = newGame({ players, seed: plan.seed, board: plan.board });
+    for (let n = 0; n < 200000 && g.phase !== 'over'; n++) {
+      if (g.phase === 'actions' && !g.turn && !g.stack.length) { activeFaction(g); continue; }
+      applyAction(g, mixedAction(g, () => true, (p) => plan.levels[p]));
+    }
+    const w = g.winner;
+    const winners = w?.winnerPlayer != null ? [w.winnerPlayer]
+      : [...new Set((w?.tied || []).map((f) => players[f]))];
+    parentPort.postMessage({ ...plan, winners, secs: Math.round((Date.now() - t0) / 100) / 10 });
+  });
+}
+
+// ----- report --------------------------------------------------------------------------------
+function readGames() {
+  if (!existsSync(GAMES_FILE)) return [];
+  return readFileSync(GAMES_FILE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+}
+
+const pct = (x) => (Number.isFinite(x) ? `${Math.round(100 * x)}%` : '–');
+
+export function writeReport(games) {
+  const weightOf = (g) => SETUPS.find((s) => s.id === g.setup).weight;
+  // Pairwise results: in each game the winner beats every player of another level. A tie
+  // splits the win among the tied. Players who both lost say nothing about each other.
+  const pair = {}; // pair[a][b] = { w: weighted wins of a over b, n: weighted games }
+  for (const a of LEVEL_IDS) { pair[a] = {}; for (const b of LEVEL_IDS) pair[a][b] = { w: 0, n: 0, raw: 0 }; }
+  const oneVsOne = structuredClone(pair);
+  for (const g of games) {
+    const wt = weightOf(g);
+    const share = 1 / Math.max(1, g.winners.length);
+    for (let p = 0; p < g.levels.length; p++) {
+      for (let q = 0; q < g.levels.length; q++) {
+        const a = g.levels[p]; const b = g.levels[q];
+        if (p === q || a === b) continue;
+        const pw = g.winners.includes(p) ? share : 0;
+        const qw = g.winners.includes(q) ? share : 0;
+        if (!pw && !qw) continue;
+        const dec = pw + qw;
+        pair[a][b].w += (wt * pw) / dec; pair[a][b].n += wt; pair[a][b].raw++;
+        if (g.levels.length === 2) { oneVsOne[a][b].w += pw / dec; oneVsOne[a][b].n += 1; oneVsOne[a][b].raw++; }
+      }
+    }
+  }
+  // Bradley–Terry strengths from all the pairwise results, shown on the Elo scale
+  // (Rules = 0; +120 means winning 2 games in 3 against it head to head).
+  const s = Object.fromEntries(LEVEL_IDS.map((l) => [l, 1]));
+  for (let it = 0; it < 300; it++) {
+    for (const a of LEVEL_IDS) {
+      let W = 0; let D = 0;
+      for (const b of LEVEL_IDS) if (a !== b) { W += pair[a][b].w; D += (pair[a][b].n + 0) / (s[a] + s[b]); }
+      if (D > 0 && W > 0) s[a] = W / D;
+    }
+    const base = s.rules; for (const l of LEVEL_IDS) s[l] /= base;
+  }
+  const elo = Object.fromEntries(LEVEL_IDS.map((l) => [l, Math.round(400 * Math.log10(s[l]))]));
+  const predicted = (a, b) => 1 / (1 + 10 ** ((elo[b] - elo[a]) / 400));
+
+  const lines = [];
+  const totalHours = games.reduce((t, g) => t + g.secs, 0) / 3600;
+  lines.push('# AI strength tournament', '');
+  lines.push(`${games.length} games so far (${totalHours.toFixed(1)} hours of computer time), original board. 5-player games count half in the combined numbers.`, '');
+  lines.push('Levels: **Easy**, **Medium** and **Hard** are the search AI with more simulated games per decision. **Rules** is the plain rule AI, kept only as a fixed baseline to measure against.', '');
+  lines.push('## Rating', '', 'On the chess Elo scale, with Rules at 0. A gap of 120 means the stronger one wins 2 games in 3 head to head; 240 means 4 in 5.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
+  for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${elo[a]} | ${a === 'low' ? '' : pct(predicted(a, 'low'))} | ${a === 'medium' ? '' : pct(predicted(a, 'medium'))} | ${a === 'high' ? '' : pct(predicted(a, 'high'))} |`);
+  lines.push('', 'Target: Medium beats Easy 2 games in 3, Hard beats Medium 2 in 3 (so Hard beats Easy about 4 in 5).', '');
+  const table = (title, m, note) => {
+    lines.push(`## ${title}`, '', note, '', `| Row beats column | ${LEVEL_IDS.map((l) => LEVEL_NAMES[l]).join(' | ')} |`, `|---|${LEVEL_IDS.map(() => '---:').join('|')}|`);
+    for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${LEVEL_IDS.map((b) => (a === b ? '' : m[a][b].raw ? `${pct(m[a][b].w / m[a][b].n)} (${m[a][b].raw})` : '–')).join(' | ')} |`);
+    lines.push('');
+  };
+  table('Head to head, 1 vs 1 games', oneVsOne, 'Share of games won (number of games in brackets).');
+  table('All setups combined', pair, 'Whenever one of the two won the game, how often it was the row level (number of such pairings in brackets).');
+  lines.push('## By setup', '', 'Share of games each level won, against a fair share for that setup.', '', `| Setup | Games | Fair share | ${LEVEL_IDS.map((l) => LEVEL_NAMES[l]).join(' | ')} | Avg minutes per game |`, `|---|---:|---:|${LEVEL_IDS.map(() => '---:').join('|')}|---:|`);
+  for (const st of SETUPS) {
+    const gs = games.filter((g) => g.setup === st.id);
+    if (!gs.length) continue;
+    const cells = LEVEL_IDS.map((l) => {
+      let seats = 0; let won = 0;
+      for (const g of gs) g.levels.forEach((x, p) => { if (x === l) { seats++; if (g.winners.includes(p)) won += 1 / g.winners.length; } });
+      return seats ? `${pct(won / seats)} (${seats})` : '–';
+    });
+    lines.push(`| ${st.name}${st.weight !== 1 ? ' (counts half)' : ''} | ${gs.length} | ${pct(1 / st.players)} | ${cells.join(' | ')} | ${(gs.reduce((t, g) => t + g.secs, 0) / gs.length / 60).toFixed(1)} |`);
+  }
+  lines.push('');
+  writeFileSync(REPORT_FILE, `${lines.join('\n')}\n`);
+  return { elo };
+}
+
+// ----- main ----------------------------------------------------------------------------------
+async function main() {
+  const args = process.argv.slice(2);
+  mkdirSync(new URL('reports/', ROOT), { recursive: true });
+  const games = readGames();
+  if (args.includes('--report')) { console.log(writeReport(games)); return; }
+  const limitArg = args.indexOf('--games');
+  const limit = limitArg >= 0 ? Number(args[limitArg + 1]) : Infinity;
+  const workersArg = args.indexOf('--workers');
+  const nWorkers = workersArg >= 0 ? Number(args[workersArg + 1]) : Math.max(1, availableParallelism() - 1);
+  const done = new Set(games.map((g) => g.i));
+  let next = 0;
+  let started = 0;
+  const nextPlan = () => {
+    while (done.has(next)) next++;
+    if (started >= limit) return null;
+    started++;
+    return planGame(next++);
+  };
+  console.log(`${games.length} games saved. Running ${limit === Infinity ? 'until stopped' : `${limit} more`} on ${nWorkers} workers. Report: reports/strength.md`);
+  let finished = 0;
+  await Promise.all(Array.from({ length: nWorkers }, () => new Promise((resolve) => {
+    const w = new Worker(fileURLToPath(import.meta.url), { workerData: { worker: true } });
+    const feed = () => { const p = nextPlan(); if (p) w.postMessage(p); else { w.terminate(); resolve(); } };
+    w.on('message', (r) => {
+      appendFileSync(GAMES_FILE, `${JSON.stringify(r)}\n`);
+      games.push(r);
+      finished++;
+      const { elo } = writeReport(games);
+      console.log(`game ${r.i} (${r.setup}: ${r.levels.join(' v ')}) won by ${r.winners.map((p) => r.levels[p]).join('+') || '?'} in ${r.secs}s · ratings ${LEVEL_IDS.map((l) => `${l} ${elo[l]}`).join(', ')}`);
+      feed();
+    });
+    w.on('error', (e) => { console.error('worker error', e); resolve(); });
+    feed();
+  })));
+  console.log(`Done: ${finished} games this run, ${games.length} saved.`);
+}
+
+if (isMainThread) main();
+else if (workerData?.worker) workerMain();

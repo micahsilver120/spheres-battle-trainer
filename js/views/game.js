@@ -21,7 +21,7 @@ const GAME_VERSION = 2;
 const MAX_UNDO = 30;
 // Actions that reveal something random or hidden: they can't be undone.
 const NO_UNDO = new Set(['roll', 'round', 'card', 'resolveCard', 'desperate']);
-const AI_LEVELS = [['rules', 'Rules'], ['low', 'Search: low'], ['medium', 'Search: medium'], ['high', 'Search: high']];
+const AI_LEVELS = [['low', 'Easy'], ['medium', 'Medium'], ['high', 'Hard']];
 const AI_SPEEDS = [{ label: 'Slow', ms: 1100 }, { label: 'Normal', ms: 450 }, { label: 'Fast', ms: 60 }];
 const WHEN = {
   own: 'Your turn', place: 'When you place units', mobilize: 'Mobilization', mobStart: 'Start of mobilization',
@@ -803,7 +803,7 @@ export function createGameView(root) {
       }
     }
     const p = decidingPlayer(g);
-    if (p !== null && isAI(p) && (G.levels?.[p] || 'rules') !== 'rules' && searchWorker()) return () => think(p);
+    if (p !== null && isAI(p) && searchWorker()) return () => think(p);
     const a = aiAction(g, isAI);
     return a ? () => aiAct(a) : null;
   }

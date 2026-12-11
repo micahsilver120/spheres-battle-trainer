@@ -45,6 +45,10 @@ Work goes top to bottom. Each item is committed on its own.
 2. [x] AI opponent to practice against (rule-based first, using the exact odds)
 3. [x] AI vs AI games for playtesting and balance reports
 4. [ ] Online play on separate devices with a room code (needs a small relay service: GitHub Pages can't pass moves between devices)
+- [x] Search AI (Easy / Medium / Hard = simulated games per move); the Rules option was removed from the Game page
+- [ ] Strength tournament (`node tools/tournament.mjs`, report in reports/strength.md); tune Easy/Medium/Hard so each level beats the one below 2 games in 3 (Hard beats Easy ~4 in 5)
+- [ ] Neural network (step 2): train on a mix of 1v1 ×3 factions, 1v1 ×4, 3, 4 and 5 players (none above 5); 5-player games count half when scoring
+- [ ] Balance reports from the strongest AI: start locations, spheres, territories, cards (and how situational), strategies, attack tipping point
 - [ ] Stronger AI: smarter naval play and card targets (the simple AI turtles well in the Americas, which may inflate those starts' win rates)
 - [ ] Reports: rerun after AI improvements; first results in reports/ (Americas starts win far above a fair share on the original board)
 

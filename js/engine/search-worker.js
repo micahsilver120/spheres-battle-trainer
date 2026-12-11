@@ -7,7 +7,7 @@ self.onmessage = (e) => {
   const ai = new Set(aiPlayers);
   let action = null;
   try {
-    action = searchAction(state, (p) => ai.has(p), { ms: LEVELS[level]?.ms || LEVELS.medium.ms }, (Math.random() * 4294967296) >>> 0);
+    action = searchAction(state, (p) => ai.has(p), { playouts: (LEVELS[level] || LEVELS.medium).playouts || LEVELS.medium.playouts }, (Math.random() * 4294967296) >>> 0);
   } catch (err) {
     self.postMessage({ id, error: String(err) });
     return;
