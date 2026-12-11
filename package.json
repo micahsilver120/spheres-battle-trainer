@@ -1,0 +1,11 @@
+{
+  "name": "spheres-battle-trainer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Exact battle odds and training for the Spheres of Influence board game",
+  "scripts": {
+    "test": "node --test",
+    "start": "python -m http.server 8130"
+  }
+}
