@@ -1,9 +1,9 @@
 // Scoring: spheres, then capitals, then start-location cards held.
-import { FACTION_NAMES, spheresOf, capitalsOf, startCardsOf, production, oilOf } from './game.js';
+import { factionName, playerName, spheresOf, capitalsOf, startCardsOf, production, oilOf } from './game.js';
 
 export function standings(state) {
   return state.factions.map((fac, f) => ({
-    faction: f, player: fac.player, name: FACTION_NAMES[f],
+    faction: f, player: fac.player, name: factionName(state, f),
     spheres: spheresOf(state, f).length,
     capitals: capitalsOf(state, f).length,
     startCards: startCardsOf(state, f).length,
@@ -39,9 +39,9 @@ export function finalStandings(state, { optionalTiebreak = false } = {}) {
   }
   const t = rows[0];
   result.summary = result.winnerFaction !== null
-    ? `${FACTION_NAMES[result.winnerFaction]} wins with ${t.spheres} sphere${t.spheres === 1 ? '' : 's'}`
+    ? `${factionName(state, result.winnerFaction)} wins with ${t.spheres} sphere${t.spheres === 1 ? '' : 's'}`
     : result.winnerPlayer !== null
-      ? `player ${result.winnerPlayer + 1} wins (tied factions are all theirs)`
+      ? `${playerName(state, result.winnerPlayer)} wins (tied factions are all theirs)`
       : `tie between ${top.map((r) => r.name).join(', ')}: bonus rounds`;
   return result;
 }

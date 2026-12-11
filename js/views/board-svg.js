@@ -19,8 +19,10 @@ const LINK_BENDS = {
  * @param {{from:string,to:string}|null} [o.arrow]
  * @param {number} [o.zoom]
  * @param {boolean} [o.ownerTint]  outline land in its owner's colour
+ * @param {Array}   [o.palette]    faction id → { color, text }, for custom colours (default FACTIONS)
+ * @param {boolean} [o.fit]        fill the width and fit the window height (zoom > 1 makes it wider)
  */
-export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => false, arrow = null, zoom = 1, ownerTint = false }) {
+export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => false, arrow = null, zoom = 1, ownerTint = false, palette = FACTIONS, fit = false }) {
   // Label sizes are tuned for the original board's 950-unit-wide drawing.
   const k = B.viewBox.w / 950;
 
@@ -101,7 +103,7 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
     for (const t of B.territories) {
       const f = owner(t.id);
       if (f === undefined || f === null) continue;
-      tints += `<path class="owner-tint" d="${t.d}" style="stroke:${FACTIONS[f].color}"/>`;
+      tints += `<path class="owner-tint" d="${t.d}" style="stroke:${palette[f].color}"/>`;
     }
   }
 
@@ -123,7 +125,7 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
   let labels = '';
   for (const t of B.territories) {
     const n = units(t.id);
-    const badge = n ? unitBadge(n, FACTIONS[owner(t.id)]) : '';
+    const badge = n ? unitBadge(n, palette[owner(t.id)]) : '';
     labels += `<g class="tlabel" transform="translate(${t.x},${t.y}) scale(${k})">${territoryLabel(t, badge)}</g>`;
   }
   for (const s of B.seas) {
@@ -131,7 +133,7 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
     if (!n) continue;
     for (const c of circlesOf(s)) {
       const bx = c.edge ? c.x + (c.edge === 'left' ? c.r * 0.5 : -c.r * 0.5) : c.x;
-      labels += `<g transform="translate(${bx},${c.y}) scale(${k})">${unitBadge(n, FACTIONS[owner(s.id)])}</g>`;
+      labels += `<g transform="translate(${bx},${c.y}) scale(${k})">${unitBadge(n, palette[owner(s.id)])}</g>`;
     }
   }
 
@@ -143,7 +145,7 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
   }
 
   const vb = B.viewBox;
-  return `<svg class="board" style="width:max(100%, ${Math.round(900 * zoom)}px)" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" role="group" aria-label="Board map">
+  return `<svg class="board${fit ? ' board-fit' : ''}" style="${fit ? (zoom > 1 ? `width:${zoom * 100}%;max-height:none` : 'width:100%') : `width:max(100%, ${Math.round(900 * zoom)}px)`}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" role="group" aria-label="Board map">
     <defs>${SYMBOL_DEFS}<marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
       <path d="M0,0L10,5L0,10z" fill="#fff"/></marker></defs>
     <rect x="${vb.x}" y="${vb.y}" width="${vb.w}" height="${vb.h}" class="ocean"/>

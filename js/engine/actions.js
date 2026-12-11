@@ -22,7 +22,7 @@ import { bestGrouping, SPECIAL_FACES, DEFAULT_RULES } from '../combat.js';
 import { getBoard } from '../board.js';
 import { nextRandom } from './rng.js';
 import {
-  log, ownerOf, unitsOn, spacesOf, startRound, placeUnits, mobilizingFaction, FACTION_NAMES,
+  log, ownerOf, unitsOn, spacesOf, startRound, placeUnits, mobilizingFaction, factionName, playerName,
   playerOf, drawCard,
 } from './game.js';
 import { finalStandings } from './score.js';
@@ -30,7 +30,7 @@ import { CARD_HANDLERS } from './cards.js';
 
 const board = (state) => getBoard(state.board);
 const name = (state, id) => board(state).SPACES.get(id).name;
-const fname = (f) => FACTION_NAMES[f];
+const fname = (state, f) => factionName(state, f);
 const MAX_DICE = DEFAULT_RULES.maxDice;
 
 // Units that may leave a space: a territory keeps 1 behind.
@@ -90,7 +90,7 @@ export function takeControl(state, f, id, units, { annex = false } = {}) {
   if (sp.capital) state.cardHolder[id] = f;
   if (sp.poi && !annex) {
     const card = drawCard(state, playerOf(state, f));
-    log(state, `${fname(f)} reaches ${sp.name}: player ${playerOf(state, f) + 1} draws a special card${card ? '' : ' (deck empty)'}`);
+    log(state, `${fname(state, f)} reaches ${sp.name}: ${playerName(state, playerOf(state, f))} draws a special card${card ? '' : ' (deck empty)'}`);
   }
 }
 
@@ -132,7 +132,7 @@ function spend(state, kind) {
 }
 
 function checkFromTo(state, f, from, to) {
-  if (ownerOf(state, from) !== f) throw new Error(`${fname(f)} does not hold ${from}`);
+  if (ownerOf(state, from) !== f) throw new Error(`${fname(state, f)} does not hold ${from}`);
   if (!board(state).SPACES.has(to) || !connected(state, f, from, to)) throw new Error(`${from} and ${to} are not connected`);
   if (isBlocked(state, to)) throw new Error(`${name(state, to)} cannot be entered this round`);
 }
@@ -210,7 +210,7 @@ const HANDLERS = {
       t.used++;
       t.bonusFrom = null;
       t.lastMove = null;
-      log(state, `${fname(f)} passes`);
+      log(state, `${fname(state, f)} passes`);
       if (place && state.cards.table.some((x) => x.card.kind === 'infrastructure' && x.faction === f)) {
         if (ownerOf(state, place) !== f || board(state).isSea(place)) throw new Error('Infrastructure places on your own territory');
         state.spaces[place].units += 1;
@@ -223,7 +223,7 @@ const HANDLERS = {
     move(state, f, { from, to, units }) {
       checkFromTo(state, f, from, to);
       const owner = ownerOf(state, to);
-      if (owner !== null && owner !== f) throw new Error(`${to} is held by ${fname(owner)}`);
+      if (owner !== null && owner !== f) throw new Error(`${to} is held by ${fname(state, owner)}`);
       checkUnits(units, 1, movable(state, from));
       const kind = allowance(state, { from, to, redeploy: owner === f });
       if (!kind) throw new Error(state.turn.bonusFrom ? 'the bonus action must use the units that just moved and end on a sea zone' : 'no action left');
@@ -235,7 +235,7 @@ const HANDLERS = {
       takeControl(state, f, to, units);
       t.movedInto.push(to);
       t.lastMove = { faction: f, from, to, units };
-      log(state, `${fname(f)} ${kind === 'redeploy' ? 'redeploys' : 'moves'} ${units} ${name(state, from)} → ${name(state, to)}${kind === 'bonus' ? ' (sea bonus)' : ''}`);
+      log(state, `${fname(state, f)} ${kind === 'redeploy' ? 'redeploys' : 'moves'} ${units} ${name(state, from)} → ${name(state, to)}${kind === 'bonus' ? ' (sea bonus)' : ''}`);
       if (seaBonus) t.bonusFrom = to;
     },
     annex(state, f, { from, to, units }) {
@@ -250,7 +250,7 @@ const HANDLERS = {
       delete state.spaces[to];
       takeControl(state, f, to, units, { annex: true });
       state.turn.lastMove = null;
-      log(state, `${fname(f)} annexes ${name(state, to)} from ${fname(owner)} with ${units}`);
+      log(state, `${fname(state, f)} annexes ${name(state, to)} from ${fname(state, owner)} with ${units}`);
     },
     attack(state, f, { from, to }) {
       checkFromTo(state, f, from, to);
@@ -275,7 +275,7 @@ const HANDLERS = {
         bombard: false, carrier: false, specialForces: { att: 0, def: 0 },
       };
       state.phase = 'battle';
-      log(state, `${fname(f)} attacks ${name(state, to)} (${fname(owner)}, ${unitsOn(state, to)}) from ${name(state, from)} with ${att} [${sit.name}]`);
+      log(state, `${fname(state, f)} attacks ${name(state, to)} (${fname(state, owner)}, ${unitsOn(state, to)}) from ${name(state, from)} with ${att} [${sit.name}]`);
     },
   },
   battle: {
@@ -298,7 +298,7 @@ const HANDLERS = {
       checkUnits(units, b.minMoveIn, b.maxMoveIn);
       removeUnits(state, b.from, units);
       takeControl(state, f, b.to, units);
-      log(state, `  ${fname(f)} takes ${name(state, b.to)} and moves in ${units}`);
+      log(state, `  ${fname(state, f)} takes ${name(state, b.to)} and moves in ${units}`);
       finishBattle(state);
     },
   },
@@ -392,7 +392,7 @@ export function resolveBattleRound(state) {
       log(state, `  both sides wiped out; ${name(state, b.to)} is empty`);
     } else {
       state.spaces[b.to] = { owner: b.defender, units: 1 };
-      log(state, `  both sides wiped out; local resistance: ${fname(b.defender)} keeps ${name(state, b.to)} with 1`);
+      log(state, `  both sides wiped out; local resistance: ${fname(state, b.defender)} keeps ${name(state, b.to)} with 1`);
     }
     finishBattle(state);
     return;
@@ -409,7 +409,7 @@ export function winBattle(state, survivors) {
   if (elig < 1) {
     if (!board(state).isSea(b.to)) {
       state.spaces[b.to] = { owner: b.defender, units: 1 };
-      log(state, `  local resistance: ${fname(b.defender)} keeps ${name(state, b.to)} with 1`);
+      log(state, `  local resistance: ${fname(state, b.defender)} keeps ${name(state, b.to)} with 1`);
     }
     finishBattle(state);
     return;

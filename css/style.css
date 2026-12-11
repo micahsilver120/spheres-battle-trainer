@@ -303,3 +303,38 @@ details.panel summary { font-weight: 700; cursor: pointer; }
 .wt-arrow { fill: none; stroke: #f0a8e8; stroke-width: 1.4; vector-effect: non-scaling-stroke; display: none; }
 .sea-edge { fill: rgba(240,168,232,.10); stroke: #f0a8e8; stroke-dasharray: none; stroke-width: 2.4; }
 .wrap-a { fill: #f0a8e8; }
+
+/* ----- game layout: the board takes all the room it can ----- */
+main:has(#view-game:not([hidden])) { max-width: none; padding: 8px 8px 0; }
+.game-layout { display: grid; gap: 10px; }
+.game-board { min-width: 0; }
+.game-board .map-wrap { margin: 0; background: #1b1e24; border-radius: 8px; }
+.board-fit { max-height: calc(100dvh - 170px); margin: 0 auto; }
+.game-side .panel, .game-side .map-tools { max-width: none; }
+@media (min-width: 900px) {
+  .game-layout { grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 400px); align-items: start; }
+  .game-side { position: sticky; top: 62px; max-height: calc(100dvh - 62px - var(--tabs-h) - 12px); overflow-y: auto; padding-right: 2px; }
+  .board-fit { max-height: calc(100dvh - 150px); }
+}
+.land.reach-card { stroke: #c77dff; stroke-width: 2.8; filter: brightness(1.15); }
+.seazone.reach-card .sea-ring { stroke: #c77dff; stroke-width: 2.8; stroke-dasharray: none; }
+.player-setup { border-top: 1px solid var(--line); padding: 8px 0; display: grid; gap: 6px; }
+.player-setup .chips { justify-content: flex-start; }
+.player-setup .chip { width: 26px; height: 26px; }
+.name-input { background: var(--panel-2); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 15px; }
+.deckline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.deckcount { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; }
+.tb-left { margin-left: auto; font-size: 12px; color: var(--muted); }
+.choicelist { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.btn.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.btn-small { min-height: 34px; padding: 6px 10px; font-size: 13px; }
+.hand { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.hcard { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.hcard.can { border-color: var(--accent); }
+.hc-top { display: flex; justify-content: space-between; gap: 8px; }
+.hc-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.panel-alert { border: 2px solid #f0a83a; }
+.panel-card { border: 2px solid #c77dff; }
+.error-text { color: #ff7a6a; font-size: 13px; }
+.die-off { opacity: .3; text-decoration: line-through; }
+.evt { display: inline-block; font-size: 11px; font-weight: 700; background: #c77dff; color: #111; border-radius: 4px; padding: 1px 4px; margin: 0 2px; }

@@ -8,7 +8,7 @@
 import { getBoard } from '../board.js';
 import { shuffle } from './rng.js';
 import {
-  log, ownerOf, unitsOn, spacesOf, territoriesOf, capitalsOf, oilOf, FACTION_NAMES, playerOf,
+  log, ownerOf, unitsOn, spacesOf, territoriesOf, capitalsOf, oilOf, factionName, playerName, playerOf,
   takeFromHand, cardName, mobilizationCount, drawCard,
 } from './game.js';
 import {
@@ -17,7 +17,7 @@ import {
 import { CARD_TYPES } from './card-types.js';
 
 const board = (state) => getBoard(state.board);
-const fname = (f) => FACTION_NAMES[f];
+const fname = (state, f) => factionName(state, f);
 const sname = (state, id) => board(state).SPACES.get(id)?.name ?? id;
 
 export const factionsOfPlayer = (state, player) => state.factions.filter((x) => x.player === player).map((x) => x.id);
@@ -47,7 +47,7 @@ function windowFor(state, kind, player, wanted) {
     const ok = allowed.filter((f) => mine.includes(f));
     if (!ok.length) throw new Error(`${CARD_TYPES[kind].name} can't be played now`);
     if (wanted !== undefined && wanted !== null) {
-      if (!ok.includes(wanted)) throw new Error(`${CARD_TYPES[kind].name} can't be played for ${fname(wanted)} now`);
+      if (!ok.includes(wanted)) throw new Error(`${CARD_TYPES[kind].name} can't be played for ${fname(state, wanted)} now`);
       return wanted;
     }
     return ok[0];
@@ -204,7 +204,7 @@ const EFFECTS = {
       const prev = ownerOf(state, params.target);
       removeUnits(state, params.target, 1, { byCard: true });
       takeControl(state, faction, params.target, 1);
-      log(state, `  replaces ${fname(prev)}'s unit in ${sname(state, params.target)}`);
+      log(state, `  replaces ${fname(state, prev)}'s unit in ${sname(state, params.target)}`);
     },
   },
   nuclearMissile: {
@@ -332,7 +332,7 @@ const EFFECTS = {
       }
       shuffle(state, state.deck);
       if (params.place === 'top') state.deck.unshift(...pulled); else state.deck.push(...pulled);
-      log(state, `  ${pulled.length} of ${fname(params.target)}'s turn cards go to the ${params.place} of the turn deck`);
+      log(state, `  ${pulled.length} of ${fname(state, params.target)}'s turn cards go to the ${params.place} of the turn deck`);
     },
   },
   ceaseFire: {
@@ -353,7 +353,7 @@ const EFFECTS = {
       if (params.position === 'first') m.order.unshift(params.target); else m.order.push(params.target);
       m.index = 0;
       m.remaining = mobilizationCount(state, m.order[0]);
-      log(state, `  ${fname(params.target)} places ${params.position}`);
+      log(state, `  ${fname(state, params.target)} places ${params.position}`);
     },
   },
   drone: {
@@ -393,7 +393,7 @@ const EFFECTS = {
       const n = Math.min(ctx.params.n ?? 2, lm.units, unitsOn(state, lm.to));
       removeUnits(state, lm.to, n, { byCard: true });
       lm.units -= n;
-      log(state, `  Sub Strike: ${n} of ${fname(lm.faction)}'s units in ${sname(state, lm.to)} removed`);
+      log(state, `  Sub Strike: ${n} of ${fname(state, lm.faction)}'s units in ${sname(state, lm.to)} removed`);
     },
   },
   bombard: {
@@ -539,7 +539,7 @@ function playCard(state, action) {
   takeFromHand(state, player, cardId);
   const entry = { card: held, kind, player, faction, params };
   ctx.entry = entry;
-  log(state, `Player ${player + 1} plays ${CARD_TYPES[kind].name} for ${fname(faction)}`);
+  log(state, `${playerName(state, player)} plays ${CARD_TYPES[kind].name} for ${fname(state, faction)}`);
   EFFECTS[kind].onPlay?.(state, ctx);
   state.stack.push(entry);
   if (!someoneCanRespond(state, entry)) resolveStack(state);
@@ -579,7 +579,7 @@ export const CARD_HANDLERS = {
     const c = takeFromHand(state, player, card);
     state.cards.discard.push(c);
     state.mobilize.remaining += 1;
-    log(state, `Player ${player + 1} discards a card: +1 unit for ${fname(f)}`);
+    log(state, `${playerName(state, player)} discards a card: +1 unit for ${fname(state, f)}`);
   },
   desperate(state, { player, card }) {
     const side = battleSide(state, player);
@@ -590,7 +590,7 @@ export const CARD_HANDLERS = {
     state.cards.discard.push(c);
     const face = rollSpecial(state);
     b.pending.events.push({ type: 'special', side, face });
-    log(state, `Player ${player + 1} fights desperately: extra special die (${face})`);
+    log(state, `${playerName(state, player)} fights desperately: extra special die (${face})`);
   },
 };
 
@@ -681,4 +681,74 @@ export function defaultParams(state, player, cardId, faction, choose = () => 0) 
     EFFECTS[card.kind].check?.(state, { player, faction, kind: card.kind, card: cardId, params });
   } catch { return null; }
   return params;
+}
+
+/** Every faction of this player that the card could be played for right now. */
+export function cardFactions(state, player, cardId) {
+  const card = state.cards.hands[player]?.find((c) => c.id === cardId);
+  if (!card) return [];
+  return factionsOfPlayer(state, player).filter((f) => {
+    try { return windowFor(state, card.kind, player, f) === f; } catch { return false; }
+  });
+}
+
+/** Check a card's parameters without playing it. Returns an error message or null. */
+export function checkCard(state, player, cardId, faction, params) {
+  const card = state.cards.hands[player]?.find((c) => c.id === cardId);
+  if (!card) return 'not in hand';
+  try {
+    windowFor(state, card.kind, player, faction);
+    EFFECTS[card.kind].check?.(state, { player, faction, kind: card.kind, card: cardId, params });
+    return null;
+  } catch (e) { return e.message; }
+}
+
+/**
+ * What a card needs chosen before it is played, given the choices made so far (`p`).
+ * Field types: space (tap one), spaces (tap min..max), choice (pick one), cards (pick
+ * `count` from the hand), number (min..max). Options already reflect the rules.
+ */
+export function cardFields(state, player, cardId, faction, p = {}) {
+  const card = state.cards.hands[player]?.find((c) => c.id === cardId);
+  if (!card) return [];
+  const B = board(state);
+  const lands = B.territories.map((t) => t.id);
+  const seas = B.seas.map((s) => s.id);
+  const mine = territoriesOf(state, faction);
+  const open = (id) => ownerOf(state, id) === null && !isBlocked(state, id);
+  const fac = (ids) => ids.map((f) => ({ value: f, label: fname(state, f) }));
+  switch (card.kind) {
+    case 'charismaticLeader': return [{ key: 'to', type: 'space', label: 'Territory to reinforce', options: mine }];
+    case 'conversion': return [
+      { key: 'first', type: 'space', label: 'First territory (empty, worth 2 or less)', options: lands.filter((id) => open(id) && B.SPACES.get(id).value <= 2 && nextToMine(state, faction, id)) },
+      { key: 'second', type: 'space', optional: true, label: 'Second territory (empty, worth 1 or less)', options: p.first ? lands.filter((id) => id !== p.first && open(id) && B.SPACES.get(id).value <= 1 && (nextToMine(state, faction, id) || B.adjacent(p.first, id))) : [] },
+    ];
+    case 'paradrop': return [
+      { key: 'base', type: 'space', label: 'Jump from', options: mine.filter((id) => paradropTargets(state, id).length) },
+      { key: 'target', type: 'space', label: 'Territory 2 spaces away', options: p.base ? paradropTargets(state, p.base) : [] },
+    ];
+    case 'research': return [{ key: 'pick', type: 'choice', label: 'Keep one (the others go to the bottom)', reveal: true, options: state.cards.deck.slice(0, 3).map((c) => ({ value: c.id, label: cardName(c) })) }];
+    case 'resupply': return [{ key: 'to', type: 'space', label: 'Your sea zone', options: spacesOf(state, faction).filter((id) => isSea(state, id)) }];
+    case 'surface': return [{ key: 'to', type: 'space', label: 'Empty sea zone', options: seas.filter(open) }];
+    case 'rocketFire': return [{ key: 'target', type: 'space', label: 'Territory with a single unit', options: lands.filter((id) => unitsOn(state, id) === 1 && ownerOf(state, id) !== faction && nextToMine(state, faction, id)) }];
+    case 'nuclearMissile': return [
+      { key: 'target', type: 'space', label: 'Space next to one of your territories', options: [...lands, ...seas].filter((id) => ownerOf(state, id) !== faction && nextToMine(state, faction, id)) },
+      { key: 'discards', type: 'cards', count: 3, label: 'Discard 3 other cards', options: state.cards.hands[player].filter((c) => c.id !== cardId).map((c) => ({ value: c.id, label: cardName(c) })) },
+    ];
+    case 'icbm': return [{ key: 'target', type: 'space', label: 'Territory with a capital', options: B.CAPITALS.filter((id) => unitsOn(state, id) > 0) }];
+    case 'revolution': return [{ key: 'pick', type: 'choice', label: 'Card to take from the discard pile', options: state.cards.discard.map((c) => ({ value: c.id, label: cardName(c) })) }];
+    case 'maritimePower': return [{ key: 'to', type: 'spaces', min: 1, max: 2, label: '1 or 2 empty sea zones (1 means both units there)', options: seas.filter((id) => open(id) && nextToMine(state, faction, id)) }];
+    case 'conspiracy': return [
+      { key: 'target', type: 'choice', label: 'Whose turn cards', options: fac(state.factions.map((x) => x.id).filter((f) => state.deck.includes(f))) },
+      { key: 'place', type: 'choice', label: 'Put them on the', options: [{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }] },
+    ];
+    case 'ceaseFire': return [{ key: 'target', type: 'space', label: 'Territory to protect', options: lands }];
+    case 'armsRace': return [
+      { key: 'target', type: 'choice', label: 'Faction', options: fac(state.mobilize?.order || []) },
+      { key: 'position', type: 'choice', label: 'Places', options: [{ value: 'first', label: 'First' }, { value: 'last', label: 'Last' }] },
+    ];
+    case 'drone': return [{ key: 'n', type: 'number', min: 1, max: Math.min(5, state.battle?.att || 1), label: 'Attacking units to sacrifice' }];
+    case 'antiAir': case 'subStrike': return [{ key: 'n', type: 'number', min: 1, max: 2, label: 'Units to remove' }];
+    default: return [];
+  }
 }

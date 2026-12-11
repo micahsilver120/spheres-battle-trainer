@@ -1,12 +1,15 @@
 // Hotseat play: several people share one device and take turns. The engine in js/engine/
-// enforces the rules; this view draws the board, highlights legal moves and runs battles.
+// enforces the rules; this view draws the board, highlights legal moves, runs battles and
+// lets each player play special cards from their own (hidden) hand.
 import { createSolver, DEFAULT_RULES } from '../combat.js';
 import { getBoard } from '../board.js';
 import { BOARD_LIST, DEFAULT_BOARD } from '../boards/index.js';
 import { FACTIONS } from '../factions.js';
 import {
   newGame, cloneState, activeFaction, legalActions, applyAction, movable, unitsOn, ownerOf,
-  standings, summary, mobilizationCount, factionsPerPlayer, roundsFor, FACTION_NAMES,
+  standings, summary, mobilizationCount, factionsPerPlayer, roundsFor, canAct, playerOf, handSize,
+  factionName, playerName, cardOptions, cardFactions, cardFields, checkCard, discardOptions,
+  roundResult, CARD_TYPES,
 } from '../engine/index.js';
 import { boardSvg } from './board-svg.js';
 import { icon } from './map-symbols.js';
@@ -14,8 +17,16 @@ import { state, save } from '../store.js';
 import { esc, pct, num1, clamp } from '../ui.js';
 
 const ZOOMS = [1, 1.5, 2, 3];
-const GAME_VERSION = 1;
+const GAME_VERSION = 2;
 const MAX_UNDO = 30;
+// Actions that reveal something random or hidden: they can't be undone.
+const NO_UNDO = new Set(['roll', 'round', 'card', 'resolveCard', 'desperate']);
+const WHEN = {
+  own: 'Your turn', place: 'When you place units', mobilize: 'Mobilization', mobStart: 'Start of mobilization',
+  declare: 'Declaring an attack', defend: 'Attack on your territory', combat: 'Battle round',
+  opponent: 'Opponent\'s turn', response: 'Answer a card', 'mobilize|own': 'Mobilization or your turn',
+};
+const FACE = { cancel: '⛨', kill: '✕', blank: '·' };
 
 const shuffled = (arr) => {
   const a = [...arr];
@@ -29,12 +40,12 @@ const shuffled = (arr) => {
 export function createGameView(root) {
   if (!state.game || state.game.v !== GAME_VERSION) {
     state.game = {
-      v: GAME_VERSION, zoom: 0, g: null, draft: null,
-      setup: { board: DEFAULT_BOARD, players: 4, perPlayer: 2 },
+      v: GAME_VERSION, zoom: 0, g: null, draft: null, colors: null,
+      setup: { board: DEFAULT_BOARD, players: 4, perPlayer: 2, names: [], colors: [] },
     };
   }
   const G = state.game;
-  let undo = []; // earlier states this session; dice rolls clear it
+  let undo = []; // earlier states this session
   let from = null; // selected source space
   let target = null; // selected target space
   let amount = null; // unit count for a move, annex or move-in
@@ -42,17 +53,24 @@ export function createGameView(root) {
   let attDice = null; // chosen dice for the next battle round (null = most)
   let defDice = null;
   let error = '';
+  let viewer = null; // player whose hand is shown
+  let lastActivePlayer = null;
+  let cardPlay = null; // { player, cardId, faction, params, skipped }
+  let passPlace = false; // passing with Infrastructure: choose where its unit goes
 
   const B = () => getBoard(G.g ? G.g.board : (G.draft ? G.draft.board : G.setup.board));
-  const fColor = (f) => FACTIONS[f];
+  const setupFactions = () => G.setup.players * G.setup.perPlayer;
+  const colorsNow = () => G.colors || setupColors();
+  const pal = () => colorsNow().map((i) => FACTIONS[i]);
+  const fColor = (f) => FACTIONS[colorsNow()[f]];
   const chip = (f) => `<span class="fchip" style="--c:${fColor(f).color}"></span>`;
-  const playerLabel = (g, f) => `Player ${g.factions[f].player + 1}`;
-  const facName = (g, f) => `${chip(f)}<b>${FACTION_NAMES[f]}</b>`;
+  const facName = (g, f) => `${chip(f)}<b>${esc(factionName(g, f))}</b>`;
+  const pName = (g, p) => esc(playerName(g, p));
 
   function persist() { save(); }
-  function resetSelection() { from = null; target = null; amount = null; attDice = null; defDice = null; }
+  function resetSelection() { from = null; target = null; amount = null; attDice = null; defDice = null; passPlace = false; }
 
-  // Apply an engine action, keeping an undo step unless dice were rolled.
+  // Apply an engine action. Returns false (and shows the reason) if it is not allowed.
   function act(action) {
     const g = G.g;
     const before = cloneState(g);
@@ -60,16 +78,26 @@ export function createGameView(root) {
       applyAction(g, action);
     } catch (e) {
       error = e.message;
-      render();
-      return;
+      return false;
     }
     error = '';
-    if (action.type === 'round') undo = [];
+    if (NO_UNDO.has(action.type)) undo = [];
     else { undo.push(before); if (undo.length > MAX_UNDO) undo.shift(); }
     persist();
+    return true;
   }
 
   // ----- setup -----------------------------------------------------------------
+  function setupColors() {
+    const n = setupFactions();
+    const c = (G.setup.colors || []).slice(0, n);
+    // Fill gaps with unused colours.
+    for (let f = 0; f < n; f++) {
+      if (c[f] === undefined || c.indexOf(c[f]) !== f) c[f] = [...FACTIONS.keys()].find((i) => !c.slice(0, f).includes(i) && !c.slice(f + 1).includes(i));
+    }
+    G.setup.colors = c;
+    return c;
+  }
   function perPlayerOptions(players) {
     const [lo, hi] = factionsPerPlayer(players);
     return lo === hi ? [lo] : [lo, hi];
@@ -79,33 +107,51 @@ export function createGameView(root) {
     const s = G.setup;
     const opts = perPlayerOptions(s.players);
     if (!opts.includes(s.perPlayer)) s.perPlayer = opts[0];
-    const factions = s.players * s.perPlayer;
+    const n = setupFactions();
+    const colors = setupColors();
+    const playerRows = Array.from({ length: s.players }, (_, p) => {
+      const mine = Array.from({ length: n }, (_, f) => f).filter((f) => f % s.players === p);
+      return `<div class="player-setup">
+        <input class="name-input" type="text" maxlength="16" placeholder="Player ${p + 1}" value="${esc(s.names[p] || '')}" data-act="setup-name" data-p="${p}" aria-label="Player ${p + 1} name">
+        ${mine.map((f) => `<div class="chips" role="radiogroup" aria-label="Colour">${FACTIONS.map((c, i) => `<button class="chip${colors[f] === i ? ' on' : ''}" style="--c:${c.color}" title="${c.name}" data-act="setup-color" data-f="${f}" data-i="${i}" aria-label="${c.name}"></button>`).join('')}</div>`).join('')}
+      </div>`;
+    }).join('');
     return `
       <div class="panel">
         <div class="mp-title">New hotseat game</div>
-        <p class="fine">Everyone plays on this device and passes it on when the turn card shows their faction.</p>
+        <p class="fine">Everyone plays on this device and passes it on when a turn card shows their colour.</p>
         <div class="row"><span>Board</span>
           <select data-act="setup-board">${BOARD_LIST.map((b) => `<option value="${b.id}"${b.id === s.board ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
         <div class="row"><span>Players</span>
-          <div class="seg seg-small">${[2, 3, 4, 5, 6, 7, 8].map((n) => `<button role="radio" aria-checked="${n === s.players}" data-act="setup-players" data-n="${n}">${n}</button>`).join('')}</div></div>
+          <div class="seg seg-small">${[2, 3, 4, 5, 6, 7, 8].map((k) => `<button role="radio" aria-checked="${k === s.players}" data-act="setup-players" data-n="${k}">${k}</button>`).join('')}</div></div>
         <div class="row"><span>Factions each</span>
-          <div class="seg seg-small">${opts.map((n) => `<button role="radio" aria-checked="${n === s.perPlayer}" data-act="setup-per" data-n="${n}">${n}</button>`).join('')}</div></div>
-        <p class="fine">${factions} factions, ${roundsFor(factions)} rounds. Factions alternate between players:
-          ${Array.from({ length: factions }, (_, f) => `${chip(f)}${FACTION_NAMES[f]} → P${(f % s.players) + 1}`).join(' · ')}</p>
+          <div class="seg seg-small">${opts.map((k) => `<button role="radio" aria-checked="${k === s.perPlayer}" data-act="setup-per" data-n="${k}">${k}</button>`).join('')}</div></div>
+        <div class="row"><span>Show attack odds</span>
+          <div class="seg seg-small"><button role="radio" aria-checked="${s.showOdds !== false}" data-act="setup-odds" data-v="1">On</button><button role="radio" aria-checked="${s.showOdds === false}" data-act="setup-odds" data-v="0">Off</button></div></div>
+        <p class="fine">${n} factions, ${roundsFor(n)} rounds. Name each player and pick a colour for each of their factions (picking a taken colour swaps it).</p>
+        ${playerRows}
         <div class="actions"><button class="btn btn-primary" data-act="deal">Deal start cards</button></div>
       </div>`;
   }
 
   function deal() {
     const s = G.setup;
-    const n = s.players * s.perPlayer;
+    const n = setupFactions();
+    G.colors = setupColors().slice();
+    G.showOdds = s.showOdds !== false;
     G.draft = {
       board: s.board,
       players: Array.from({ length: n }, (_, f) => f % s.players),
+      names: Array.from({ length: s.players }, (_, p) => (s.names[p] || '').trim() || `Player ${p + 1}`),
       pile: shuffled(getBoard(s.board).CAPITALS),
       picks: [],
     };
     persist();
+  }
+
+  function draftLabel(f) {
+    const d = G.draft;
+    return `${chip(f)}<b>${esc(FACTIONS[G.colors[f]].name)}</b> (${esc(d.names[d.players[f]])})`;
   }
 
   function draftPanel() {
@@ -123,7 +169,7 @@ export function createGameView(root) {
     return `
       <div class="panel">
         <div class="mp-title">Start locations</div>
-        <p>${facName({ factions: d.players.map((p) => ({ player: p })) }, f)} (Player ${d.players[f] + 1}): keep one card. The other goes to the bottom of the pile.</p>
+        <p>${draftLabel(f)}: keep one card. The other goes to the bottom of the pile.</p>
         <div class="startcards">${cards.map(card).join('')}</div>
         ${d.picks.length ? `<p class="fine">Chosen: ${d.picks.map((id, i) => `${chip(i)}${esc(b.SPACES.get(id).capital)}`).join(' · ')}</p>` : ''}
         <div class="actions"><button class="btn" data-act="abandon">Cancel</button></div>
@@ -137,7 +183,10 @@ export function createGameView(root) {
     d.pile = [...d.pile.slice(2), cards.find((c) => c !== id)];
     d.picks.push(id);
     if (d.picks.length === d.players.length) {
-      G.g = newGame({ players: d.players, starts: d.picks, board: d.board, seed: (Math.random() * 2 ** 32) >>> 0 });
+      G.g = newGame({
+        players: d.players, starts: d.picks, board: d.board, seed: (Math.random() * 2 ** 32) >>> 0,
+        factionNames: G.colors.map((i) => FACTIONS[i].name), playerNames: d.names,
+      });
       G.draft = null;
       undo = [];
       resetSelection();
@@ -146,14 +195,31 @@ export function createGameView(root) {
   }
 
   // ----- play: what is legal right now ------------------------------------------
+  // A turn card waits to be drawn: nothing is legal until it is.
+  const awaitingDraw = (g) => g.phase === 'actions' && !g.turn && !g.stack.length;
+  const currentFaction = (g) => (awaitingDraw(g) ? null : activeFaction(g));
+
   function legal() {
-    return G.g ? legalActions(G.g) : [];
+    const g = G.g;
+    return g && !awaitingDraw(g) ? legalActions(g) : [];
   }
-  function actionsFrom(id) {
-    return legal().filter((a) => a.from === id);
+  function actionsFrom(id) { return legal().filter((a) => a.from === id); }
+  function actionTo(id) { return legal().find((a) => a.from === from && a.to === id); }
+
+  // The card field waiting for input, or null when everything is chosen.
+  function cardFieldsNow() {
+    const g = G.g;
+    return cardFields(g, cardPlay.player, cardPlay.cardId, cardPlay.faction, cardPlay.params);
   }
-  function actionTo(id) {
-    return legal().find((a) => a.from === from && a.to === id);
+  function currentField() {
+    for (const fld of cardFieldsNow()) {
+      const v = cardPlay.params[fld.key];
+      if (cardPlay.skipped.includes(fld.key)) continue;
+      if (fld.type === 'spaces' || fld.type === 'cards') {
+        if (!cardPlay.done?.includes(fld.key)) return fld;
+      } else if (v === undefined) return fld;
+    }
+    return null;
   }
 
   function spaceClasses(id) {
@@ -163,13 +229,20 @@ export function createGameView(root) {
       return [];
     }
     const cls = [];
-    const f = activeFaction(g);
+    if (cardPlay) {
+      const fld = currentField();
+      if (fld && (fld.type === 'space' || fld.type === 'spaces') && fld.options.includes(id)) cls.push('reach', 'reach-card');
+      for (const v of Object.values(cardPlay.params)) if (v === id || (Array.isArray(v) && v.includes(id))) cls.push('from');
+      return cls;
+    }
+    const f = currentFaction(g);
     if (g.phase === 'battle') {
       if (id === g.battle.from) cls.push('from');
       if (id === g.battle.to) cls.push('target');
       return cls;
     }
-    if (g.phase === 'mobilize') {
+    if (f === null) return cls;
+    if (g.phase === 'mobilize' || passPlace) {
       if (ownerOf(g, id) === f && B().SPACES.get(id).kind === 'land') cls.push('reach');
       return cls;
     }
@@ -187,7 +260,19 @@ export function createGameView(root) {
     const g = G.g;
     if (!g) return;
     error = '';
-    const f = activeFaction(g);
+    if (cardPlay) {
+      const fld = currentField();
+      if (!fld || !fld.options.includes(id)) return;
+      if (fld.type === 'space') cardPlay.params[fld.key] = id;
+      else {
+        const cur = cardPlay.params[fld.key] || [];
+        cardPlay.params[fld.key] = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-fld.max);
+      }
+      render();
+      return;
+    }
+    const f = currentFaction(g);
+    if (f === null) return;
     if (g.phase === 'mobilize') {
       if (ownerOf(g, id) !== f || B().SPACES.get(id).kind !== 'land') return;
       const n = Math.min(placeStep === 'all' ? Infinity : placeStep, g.mobilize.remaining);
@@ -196,33 +281,68 @@ export function createGameView(root) {
       return;
     }
     if (g.phase !== 'actions') return;
-    const bonus = g.turn?.bonusFrom;
+    if (passPlace) {
+      if (ownerOf(g, id) !== f || B().SPACES.get(id).kind !== 'land') return;
+      if (act({ type: 'pass', place: id }) && !canAct(g.turn)) act({ type: 'endTurn' });
+      resetSelection();
+      render();
+      return;
+    }
     if (from && id !== from && actionTo(id)) {
       target = id;
       const a = actionTo(id);
       amount = a.type === 'annex' ? a.min : a.max;
-    } else if (id === from && !bonus) {
+    } else if (id === from) {
       resetSelection();
-    } else if (!bonus && ownerOf(g, id) === f && actionsFrom(id).length) {
+    } else if (ownerOf(g, id) === f && actionsFrom(id).length) {
       from = id; target = null; amount = null;
     }
     render();
   }
 
   // ----- panels ------------------------------------------------------------------
+  function deckCounts(g) {
+    const counts = new Map();
+    for (const f of g.deck) counts.set(f, (counts.get(f) || 0) + 1);
+    return [...counts].sort((a, b) => a[0] - b[0]).map(([f, k]) => `<span class="deckcount">${chip(f)}${k}</span>`).join('');
+  }
+
   function header() {
     const g = G.g;
-    const f = activeFaction(g);
+    const f = currentFaction(g);
     const phase = { mobilize: 'Mobilization', actions: 'Actions', battle: 'Battle', over: 'Game over' }[g.phase];
-    const who = f === null || f === undefined ? '' : `
-      <div class="turnbar" style="--c:${fColor(f).color}">
-        <span class="tb-name">${facName(g, f)}</span><span class="tb-player">${playerLabel(g, f)}</span>
-      </div>`;
-    const cards = g.phase === 'actions' ? ` · ${g.deck.length} turn card${g.deck.length === 1 ? '' : 's'} left after this one` : '';
-    return `<div class="gamebar"><div class="fine">Round ${g.round} of ${g.rounds} · ${phase}${cards}</div>${who}</div>`;
+    let who = '';
+    if (f !== null && f !== undefined) {
+      const t = g.turn;
+      const left = g.phase === 'actions' && t ? [
+        t.actions - t.used > 0 ? `${t.actions - t.used} action${t.actions - t.used === 1 ? '' : 's'}` : '',
+        t.bonusFrom ? 'sea bonus' : '',
+        t.redeploys ? `${t.redeploys} redeploy${t.redeploys === 1 ? '' : 's'}` : '',
+      ].filter(Boolean).join(' · ') || 'action done' : '';
+      who = `<div class="turnbar" style="--c:${fColor(f).color}">
+        <span class="tb-name">${facName(g, f)}</span><span class="tb-player">${pName(g, playerOf(g, f))}</span>
+        ${left ? `<span class="tb-left">${left}</span>` : ''}</div>`;
+    }
+    const deck = (g.phase === 'actions' && g.turn) || g.phase === 'battle'
+      ? `<div class="fine deckline">Turn deck: ${g.deck.length} card${g.deck.length === 1 ? '' : 's'} ${deckCounts(g)}</div>` : '';
+    return `<div class="gamebar"><div class="fine">Round ${g.round} of ${g.rounds} · ${phase}</div>${who}${deck}</div>`;
+  }
+
+  function drawPanel() {
+    const g = G.g;
+    if (!g.deck.length) {
+      return `<div class="panel"><div class="mp-title">Turn deck empty</div>
+        <p>Every turn card of round ${g.round} has been played.${g.round >= g.rounds ? ' This was the last round.' : ' Next: mobilization for round ' + (g.round + 1) + '.'}</p>
+        <div class="actions"><button class="btn btn-primary" data-act="draw">${g.round >= g.rounds ? 'Finish the game' : 'End the round'}</button></div></div>`;
+    }
+    return `<div class="panel"><div class="mp-title">Draw a turn card</div>
+      <p>The turn deck is shuffled. The colour drawn takes the next turn. ${g.deck.length} card${g.deck.length === 1 ? '' : 's'} left:</p>
+      <p class="deckline">${deckCounts(g)}</p>
+      <div class="actions"><button class="btn btn-primary" data-act="draw">Draw turn card</button></div></div>`;
   }
 
   function oddsBar(att, def, specialDice) {
+    if (G.showOdds === false) return '';
     const o = createSolver({ ...DEFAULT_RULES, specialDice }).odds(att, def);
     return `<div class="bar"><div class="bar-att" style="width:${Math.round(o.attWin * 1000) / 10}%"></div>
         <span class="bar-l">Att ${pct(o.attWin)}</span><span class="bar-r">Def ${pct(o.defWin)}</span></div>
@@ -240,24 +360,40 @@ export function createGameView(root) {
       <button class="link" data-act="amt-max">max ${max}</button>`;
   }
 
+  function turnButtons() {
+    const g = G.g;
+    const t = g.turn;
+    if (t.used < t.actions) {
+      const infra = g.cards.table.some((x) => x.card.kind === 'infrastructure' && x.faction === t.faction);
+      return `<button class="btn" data-act="pass">${infra ? 'Pass (+1 unit, Infrastructure)' : 'Pass'}</button>`;
+    }
+    return `<button class="btn ${canAct(t) ? '' : 'btn-primary'}" data-act="end-turn">End turn</button>`;
+  }
+
   function actionsPanel() {
     const g = G.g;
     const b = B();
-    const f = activeFaction(g);
-    const bonus = g.turn?.bonusFrom;
-    if (bonus && !from) from = bonus;
-    const passBtn = `<button class="btn" data-act="pass">${bonus ? 'Skip sea bonus' : 'Pass'}</button>`;
+    const t = g.turn;
+    if (passPlace) {
+      return `<div class="panel"><div class="mp-title">Pass with Infrastructure</div>
+        <p>Tap one of your territories to place 1 unit.</p>
+        <div class="actions"><button class="btn" data-act="cancel">Back</button></div></div>`;
+    }
+    const bonusNote = t.bonusFrom ? `<p class="fine">Sea bonus: the units on ${esc(b.SPACES.get(t.bonusFrom).name)} may make one more move or attack that ends on a sea zone.</p>` : '';
+    if (!canAct(t)) {
+      return `<div class="panel"><p>Action done. Play a card from your hand if you want to, then end the turn.</p>
+        <div class="actions">${turnButtons()}</div></div>`;
+    }
     if (!from) {
-      return `<div class="panel"><p>Tap one of your highlighted spaces to move, attack or annex from it, or pass.</p>
-        <div class="actions">${passBtn}</div></div>`;
+      return `<div class="panel">${bonusNote}<p>Tap one of your highlighted spaces to move, attack or annex from it.${t.redeploys ? ` Convoy: ${t.redeploys} free redeploy${t.redeploys === 1 ? '' : 's'} into spaces you hold.` : ''}</p>
+        <div class="actions">${turnButtons()}</div></div>`;
     }
     const src = b.SPACES.get(from);
-    const bonusNote = bonus ? `<p class="fine">Sea bonus: the units on ${esc(src.name)} may make one more move or attack that ends on a sea zone.</p>` : '';
     if (!target) {
       return `<div class="panel"><div class="mp-title">From ${esc(src.name)}</div>${bonusNote}
         <p class="fine">${movable(g, from)} unit${movable(g, from) === 1 ? '' : 's'} can leave${src.kind === 'land' ? ' (1 stays)' : ''}.
         Tap a highlighted space: <span class="k-move">move</span>, <span class="k-attack">attack</span> or <span class="k-annex">annex</span>.</p>
-        <div class="actions">${passBtn}${bonus ? '' : '<button class="btn" data-act="cancel">Cancel</button>'}</div></div>`;
+        <div class="actions"><button class="btn" data-act="cancel">Cancel</button></div></div>`;
     }
     const dst = b.SPACES.get(target);
     const a = actionTo(target);
@@ -270,10 +406,10 @@ export function createGameView(root) {
         <p class="fine">${esc(src.name)} → ${esc(dst.name)} · ${facName(g, ownerOf(g, target))} defends with ${def} ·
           ${sit.name}: ${sit.specialDice} special ${sit.specialDice === 1 ? 'die' : 'dice'}</p>
         ${oddsBar(att, def, sit.specialDice)}
-        <p class="fine">Odds assume all ${att} eligible units fight to the end. You can stop after any round.</p>
+        <p class="fine">${G.showOdds === false ? `${att} units can attack.` : `Odds assume all ${att} eligible units fight to the end, with no cards.`} You can stop after any round.</p>
         <div class="actions"><button class="btn btn-primary" data-act="attack">Attack</button>${cancel}</div></div>`;
     }
-    const verb = a.type === 'annex' ? 'Annex' : 'Move';
+    const verb = a.type === 'annex' ? 'Annex' : (ownerOf(g, target) === t.faction ? 'Redeploy' : 'Move');
     const note = a.type === 'annex'
       ? `<p class="fine">${esc(dst.name)} belongs to ${facName(g, ownerOf(g, target))}, also yours. Bring more than its ${unitsOn(g, target)} units; theirs are removed.</p>`
       : '';
@@ -289,14 +425,21 @@ export function createGameView(root) {
       .map((n) => `<button role="radio" aria-checked="${n === v}" data-act="dice" data-side="${side}" data-n="${n}">${n}</button>`).join('')}</div></div>`;
   }
 
-  function lastRound(r) {
-    if (!r) return '';
-    const dice = (arr) => arr.map((d) => `<span class="die">${d}</span>`).join('');
-    const spec = r.special.map((s) => `<span class="die die-s">${s === 'cancel' ? '⛨' : s === 'kill' ? '✕' : '·'}</span>`).join('');
+  // Dice of a rolled round: regular dice, special dice, then cards and extra dice in play order.
+  function diceView(r) {
+    const ig = r.ignored || { attRoll: [], defRoll: [], attSpecial: [], defSpecial: [] };
+    const die = (v, off, cls = '') => `<span class="die ${cls}${off ? ' die-off' : ''}">${v}</span>`;
+    const side = (s) => {
+      const roll = r[`${s}Roll`].map((d, i) => die(d, ig[`${s}Roll`].includes(i))).join('');
+      const spec = r[`${s}Special`].map((x, i) => die(FACE[x], ig[`${s}Special`].includes(i), 'die-s')).join('');
+      const ev = r.events.filter((e) => e.side === s).map((e) => (e.type === 'special' ? die(FACE[e.face], e.ignored, 'die-s')
+        : `<span class="evt">${e.type === 'kill' ? '+1 kill' : 'cancels kills'}</span>`)).join('');
+      return roll + spec + ev || '<span class="fine">no dice</span>';
+    };
     return `<div class="lastround">
-      <div><span class="dot att"></span>${dice(r.attRoll)} → defender loses ${r.defLoss}</div>
-      <div><span class="dot def"></span>${dice(r.defRoll)} ${spec} → attacker loses ${r.attLoss}</div>
-      <p class="fine">Special dice: ⛨ cancels an attacker kill, ✕ adds a defender kill.</p></div>`;
+      <div><span class="dot att"></span>${side('att')} → defender loses <b>${r.defLoss}</b></div>
+      <div><span class="dot def"></span>${side('def')} → attacker loses <b>${r.attLoss}</b></div>
+      <p class="fine">Special dice: ⛨ blocks a kill, ✕ is a kill. Greyed dice are ignored.</p></div>`;
   }
 
   function battlePanel() {
@@ -306,114 +449,240 @@ export function createGameView(root) {
     const src = B0.SPACES.get(b.from);
     const dst = B0.SPACES.get(b.to);
     const def = unitsOn(g, b.to);
+    const specials = b.carrier ? 0 : b.specialDice;
+    const extras = [b.bombard && 'Bombard', b.carrier && 'Carrier Support', b.oneRound && 'Paradrop: one round',
+      b.specialForces.att && 'attacker Special Forces', b.specialForces.def && 'defender Special Forces'].filter(Boolean);
     const head = `<div class="mp-title">Battle for ${esc(dst.name)}</div>
-      <p class="fine">${facName(g, b.attacker)} from ${esc(src.name)} vs ${facName(g, b.defender)} · ${b.situation}: ${b.specialDice} special · round ${b.rounds}</p>`;
+      <p class="fine">${facName(g, b.attacker)} from ${esc(src.name)} vs ${facName(g, b.defender)} · ${b.situation}: ${specials} special · round ${b.rounds + (b.pending ? 1 : 0)}${extras.length ? ` · ${extras.join(', ')}` : ''}</p>`;
     if (b.won) {
       const a = legal()[0];
       amount = clamp(amount ?? a.max, a.min, a.max);
-      return `<div class="panel">${head}${lastRound(b.last)}
-        <p><b>${esc(dst.name)} is taken.</b> Move in at least the ${a.min} survivor${a.min === 1 ? '' : 's'} of the last round.</p>
+      return `<div class="panel">${head}${b.last ? diceView(b.last) : ''}
+        <p><b>${esc(dst.name)} is taken.</b> Move in at least the ${a.min} survivor${a.min === 1 ? '' : 's'} of the last round${b.oneRound ? ' (Paradrop: only them)' : ''}.</p>
         <div class="row"><span>Units</span><span class="row-r">${stepper(a.min, a.max, amount)}</span></div>
         <div class="actions"><button class="btn btn-primary" data-act="move-in">Move in ${amount}</button></div></div>`;
     }
-    const r = legal().find((x) => x.type === 'round');
+    if (b.pending) {
+      const r = { ...b.pending, ...roundResult(b) };
+      return `<div class="panel">${head}
+        <div class="counts"><span><span class="dot att"></span>Attackers <b>${b.att}</b></span><span><span class="dot def"></span>Defenders <b>${def}</b></span></div>
+        ${diceView(r)}
+        <p class="fine">Both sides may now play battle cards (Sniper, Heavy Armor, Elite Unit, Combat Copter, Special Forces) or discard any card for an extra special die, from their hand below.</p>
+        <div class="actions"><button class="btn btn-primary" data-act="resolve">Apply losses</button></div></div>`;
+    }
+    const r = legal().find((x) => x.type === 'roll');
+    const declare = b.rounds === 0
+      ? '<p class="fine">Attack declared. The attacker may play Drone, Bombard or Carrier Support; the defender Anti-Air or Sub Strike; any opponent Spark Unrest, from their hands below.</p>' : '';
     return `<div class="panel">${head}
       <div class="counts"><span><span class="dot att"></span>Attackers <b>${b.att}</b></span><span><span class="dot def"></span>Defenders <b>${def}</b></span></div>
-      ${oddsBar(b.att, def, b.specialDice)}
-      ${lastRound(b.last)}
+      ${oddsBar(b.att, def, specials)}
+      ${b.last ? diceView(b.last) : ''}
+      ${declare}
       ${diceRow('Attacker dice', 'att', r.maxAttDice, attDice && Math.min(attDice, r.maxAttDice))}
       ${diceRow('Defender dice', 'def', r.maxDefDice, defDice && Math.min(defDice, r.maxDefDice))}
       <div class="actions">
         <button class="btn btn-primary" data-act="roll">Roll</button>
         <button class="btn" data-act="roll-all">Roll to the end</button>
         <button class="btn" data-act="stop">Stop attack</button>
-      </div></div>`;
+      </div>
+      <p class="fine">Roll to the end skips the card windows between rounds.</p></div>`;
   }
 
   function mobilizePanel() {
     const g = G.g;
-    const f = activeFaction(g);
+    const f = currentFaction(g);
     const m = g.mobilize;
     const s = summary(g, f);
-    const order = m.order.map((x, i) => `<span class="${i < m.index ? 'done' : i === m.index ? 'now' : ''}">${chip(x)}${FACTION_NAMES[x]}</span>`).join(' › ');
+    const order = m.order.map((x, i) => `<span class="${i < m.index ? 'done' : i === m.index ? 'now' : ''}">${chip(x)}${esc(factionName(g, x))}</span>`).join(' › ');
     return `<div class="panel"><div class="mp-title">Place ${m.remaining} unit${m.remaining === 1 ? '' : 's'}</div>
       <p class="fine">${facName(g, f)} gets ${mobilizationCount(g, f)}: production ${s.production} → ${Math.floor(Math.min(s.production, 49) / 3) + 1},
         + ${s.startCards} start card${s.startCards === 1 ? '' : 's'}, + ${s.spheres} sphere${s.spheres === 1 ? '' : 's'}. Tap your highlighted territories.</p>
+      <p class="fine">${pName(g, playerOf(g, f))} may discard any card for +1 unit or play placement cards from their hand below.</p>
       <div class="row"><span>Each tap places</span><div class="seg seg-small">${[1, 3, 'all'].map((n) => `<button role="radio" aria-checked="${n === placeStep}" data-act="step" data-n="${n}">${n === 'all' ? 'All' : n}</button>`).join('')}</div></div>
       <p class="fine">Order: ${order}</p></div>`;
   }
 
+  function stackPanel() {
+    const g = G.g;
+    const top = g.stack.at(-1);
+    const drone = top.kind === 'drone';
+    return `<div class="panel panel-alert"><div class="mp-title">${esc(CARD_TYPES[top.kind].name)} played</div>
+      <p>${pName(g, top.player)} played <b>${esc(CARD_TYPES[top.kind].name)}</b> for ${facName(g, top.faction)}.</p>
+      <p class="fine">${esc(CARD_TYPES[top.kind].text)}</p>
+      <p>Anyone who wants to answer with Intercept${drone ? ' (or the defender with Anti-Air)' : ''} opens their hand below and plays it now.</p>
+      <div class="actions"><button class="btn btn-primary" data-act="resolve-card">No answer: go ahead</button></div></div>`;
+  }
+
   function overPanel() {
     const g = G.g;
-    const w = g.winner;
-    return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(w.summary)}</b></p>
+    return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(g.winner.summary)}</b></p>
       <div class="actions"><button class="btn btn-primary" data-act="new">New game</button></div></div>`;
+  }
+
+  // ----- special cards ------------------------------------------------------------
+  function cardPlayPanel() {
+    const g = G.g;
+    const c = g.cards.hands[cardPlay.player].find((x) => x.id === cardPlay.cardId);
+    if (!c) { cardPlay = null; return ''; }
+    const type = CARD_TYPES[c.kind];
+    const fields = cardFieldsNow();
+    const cur = currentField();
+    const name = (id) => esc(B().SPACES.get(id)?.name ?? id);
+    const shown = fields.map((fld) => {
+      const v = cardPlay.params[fld.key];
+      let val = '—';
+      if (cardPlay.skipped.includes(fld.key)) val = 'skipped';
+      else if (v !== undefined) {
+        if (fld.type === 'space') val = name(v);
+        else if (fld.type === 'spaces') val = v.map(name).join(', ') || '—';
+        else if (fld.type === 'cards') val = v.map((id) => esc(fld.options.find((o) => o.value === id)?.label)).join(', ') || '—';
+        else val = esc(String(fld.options?.find((o) => o.value === v)?.label ?? v));
+      }
+      return `<div class="row"><span>${esc(fld.label)}</span><b>${val}</b></div>`;
+    }).join('');
+    let input = '';
+    if (cur) {
+      const none = (cur.type !== 'number') && !cur.options.length;
+      if (none) input = `<p class="error-text">No legal choice for this.</p>`;
+      else if (cur.type === 'space') input = `<p>Tap a highlighted space: ${esc(cur.label.toLowerCase())}.</p>`;
+      else if (cur.type === 'spaces') {
+        const n = (cardPlay.params[cur.key] || []).length;
+        input = `<p>Tap ${cur.min}–${cur.max} highlighted spaces.</p>${n >= cur.min ? `<button class="btn" data-act="cp-done" data-key="${cur.key}">Done</button>` : ''}`;
+      } else if (cur.type === 'choice') {
+        input = `<div class="choicelist">${cur.options.map((o) => `<button class="btn btn-small" data-act="cp-choose" data-key="${cur.key}" data-v="${esc(String(o.value))}">${esc(o.label)}</button>`).join('')}</div>`;
+      } else if (cur.type === 'cards') {
+        const sel = cardPlay.params[cur.key] || [];
+        input = `<div class="choicelist">${cur.options.map((o) => `<button class="btn btn-small${sel.includes(o.value) ? ' on' : ''}" data-act="cp-card" data-key="${cur.key}" data-v="${o.value}">${esc(o.label)}</button>`).join('')}</div>
+          ${sel.length === cur.count ? `<button class="btn" data-act="cp-done" data-key="${cur.key}">Done</button>` : `<p class="fine">${sel.length} of ${cur.count} chosen</p>`}`;
+      } else if (cur.type === 'number') {
+        input = `<div class="seg seg-small">${Array.from({ length: cur.max - cur.min + 1 }, (_, i) => cur.min + i).map((n) => `<button data-act="cp-choose" data-key="${cur.key}" data-v="${n}" data-num="1">${n}</button>`).join('')}</div>`;
+      }
+      if (cur.optional) input += `<button class="btn btn-small" data-act="cp-skip" data-key="${cur.key}">Skip</button>`;
+    }
+    const problem = cur ? null : checkCard(g, cardPlay.player, cardPlay.cardId, cardPlay.faction, cardPlay.params);
+    return `<div class="panel panel-card"><div class="mp-title">${esc(type.name)} <span class="fine">&nbsp;for ${facName(g, cardPlay.faction)}</span></div>
+      <p class="fine">${esc(type.text)}</p>
+      ${c.kind === 'diplomacy' ? '<p class="fine">You keep the first 2 cards drawn; the rest are dealt to the other players in turn.</p>' : ''}
+      ${shown}${input}
+      ${problem ? `<p class="error-text">${esc(problem)}</p>` : ''}
+      <div class="actions">${cur ? '' : `<button class="btn btn-primary" data-act="cp-play" ${problem ? 'disabled' : ''}>Play ${esc(type.name)}</button>`}
+        <button class="btn" data-act="cp-cancel">Cancel</button></div></div>`;
+  }
+
+  function handsPanel() {
+    const g = G.g;
+    const buttons = Array.from({ length: g.players }, (_, p) => `<button class="btn btn-small${viewer === p ? ' on' : ''}" data-act="view-hand" data-p="${p}">${pName(g, p)} · ${handSize(g, p)}</button>`).join('');
+    let body = '<p class="fine">Hands are secret: tap your name only when the others can\'t see the screen.</p>';
+    if (viewer !== null) {
+      const hand = g.cards.hands[viewer];
+      const playable = new Map(cardOptions(g, viewer).map((o) => [o.card.id, true]));
+      const discard = discardOptions(g, viewer);
+      body = hand.length ? `<ul class="hand">${hand.map((c) => {
+        const t = CARD_TYPES[c.kind];
+        const facs = playable.has(c.id) ? cardFactions(g, viewer, c.id) : [];
+        const play = facs.map((f) => `<button class="btn btn-small btn-primary" data-act="play-card" data-card="${c.id}" data-f="${f}">Play${facs.length > 1 ? ` for ${esc(factionName(g, f))}` : ''}</button>`).join('');
+        const disc = discard ? `<button class="btn btn-small" data-act="discard" data-card="${c.id}">${discard === 'unit' ? 'Discard: +1 unit' : 'Discard: extra special die'}</button>` : '';
+        return `<li class="hcard${facs.length ? ' can' : ''}"><div class="hc-top"><b>${esc(t.name)}</b><span class="fine">${WHEN[t.when] || ''}</span></div>
+          <div class="fine">${esc(t.text)}</div>${play || disc ? `<div class="hc-btns">${play}${disc}</div>` : ''}</li>`;
+      }).join('')}</ul>` : '<p class="fine">No cards.</p>';
+      body += `<div class="actions"><button class="btn btn-small" data-act="hide-hand">Hide hand</button></div>`;
+    }
+    const table = g.cards.table.length ? `<p class="fine">On the table: ${g.cards.table.map((x) => `${esc(CARD_TYPES[x.card.kind].name)} (${esc(factionName(g, x.faction))})`).join(', ')}</p>` : '';
+    const fx = [...g.effects.ceaseFire.map((id) => `Cease Fire: ${esc(B().SPACES.get(id).name)}`), ...g.effects.nuked.map((id) => `Nuked: ${esc(B().SPACES.get(id).name)}`)];
+    return `<div class="panel"><div class="mp-title">Special cards <span class="fine">&nbsp;· deck ${g.cards.deck.length} · discards ${g.cards.discard.length}</span></div>
+      <div class="choicelist">${buttons}</div>${body}${table}${fx.length ? `<p class="fine">${fx.join(' · ')}</p>` : ''}</div>`;
   }
 
   function scorePanel() {
     const g = G.g;
     const rows = standings(g);
-    const active = activeFaction(g);
-    return `<details class="panel score" open><summary>Scores</summary>
+    const active = currentFaction(g);
+    return `<details class="panel score"><summary>Scores</summary>
       <table class="scoretable"><thead><tr><th></th><th title="Spheres">Sph</th><th title="Capitals">Cap</th><th title="Start-location cards">Cards</th>
-        <th title="Production">Prod</th><th title="Oil">Oil</th><th title="Units">Units</th><th title="Special cards">Spec</th></tr></thead>
+        <th title="Production">Prod</th><th title="Oil">Oil</th><th title="Units">Units</th></tr></thead>
       <tbody>${rows.map((r) => `<tr class="${r.faction === active ? 'now' : ''}${summary(g, r.faction).territories || summary(g, r.faction).units ? '' : ' out'}">
-        <th>${chip(r.faction)}${FACTION_NAMES[r.faction]} <span class="fine">P${r.player + 1}</span></th>
+        <th>${chip(r.faction)}${esc(r.name)} <span class="fine">${pName(g, r.player)}</span></th>
         <td><b>${r.spheres}</b></td><td>${r.capitals}</td><td>${r.startCards}</td><td>${r.production}</td><td>${r.oil}</td>
-        <td>${summary(g, r.faction).units}</td><td>${g.factions[r.faction].specialCards}</td></tr>`).join('')}</tbody></table>
+        <td>${summary(g, r.faction).units}</td></tr>`).join('')}</tbody></table>
       <p class="fine">Most spheres wins; ties go to capitals, then start cards.</p></details>`;
   }
 
   function logPanel() {
     const g = G.g;
-    const lines = g.log.slice(-40).reverse();
+    const lines = g.log.slice(-60).reverse();
     return `<details class="panel"><summary>Game log</summary><ul class="log">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`;
+  }
+
+  function mainPanel(g) {
+    if (g.stack.length) return stackPanel();
+    if (g.phase === 'over') return overPanel();
+    if (awaitingDraw(g)) return drawPanel();
+    return { actions: actionsPanel, battle: battlePanel, mobilize: mobilizePanel }[g.phase]();
   }
 
   // ----- render --------------------------------------------------------------------
   function render() {
     const g = G.g;
     const zoom = ZOOMS[G.zoom || 0];
-    let top = '';
-    let panel;
+    let side;
     if (g) {
-      activeFaction(g); // flips the next turn card if needed
-      top = header();
-      panel = { actions: actionsPanel, battle: battlePanel, mobilize: mobilizePanel, over: overPanel }[g.phase]();
-    } else if (G.draft) panel = draftPanel();
-    else panel = setupPanel();
+      // Hide the open hand when the device passes to another player.
+      const f = currentFaction(g);
+      const ap = f === null ? null : playerOf(g, f);
+      if (ap !== lastActivePlayer) { if (lastActivePlayer !== null) viewer = null; lastActivePlayer = ap; }
+      side = `${header()}
+        ${error ? `<div class="panel error">${esc(error)}</div>` : ''}
+        ${cardPlay ? cardPlayPanel() : ''}
+        ${mainPanel(g)}
+        ${handsPanel()}${scorePanel()}${logPanel()}
+        <div class="map-tools"><button class="link" data-act="new">Abandon this game and start a new one</button></div>`;
+    } else side = G.draft ? draftPanel() : setupPanel();
 
     const sp = (id) => (g ? g.spaces[id] : null);
     const arrow = g?.phase === 'battle' ? { from: g.battle.from, to: g.battle.to } : (from && target ? { from, to: target } : null);
     root.innerHTML = `
-      ${top}
-      <div class="map-toolbar">
-        ${g ? `<button class="btn btn-small" data-act="undo" ${undo.length ? '' : 'disabled'}>Undo</button>` : ''}
-        <span class="fine">Zoom</span>
-        <div class="seg seg-small">${ZOOMS.map((z, i) => `<button role="radio" aria-checked="${i === (G.zoom || 0)}" data-act="zoom" data-z="${i}">${z}×</button>`).join('')}</div>
-      </div>
-      <div class="map-wrap">
-        ${boardSvg(B(), {
-          units: (id) => sp(id)?.units || 0,
-          owner: (id) => sp(id)?.owner,
-          classes: spaceClasses,
-          ownerTint: true,
-          zoom,
-          arrow,
-          hotLink: (a, b) => Boolean(from && ((a === from && actionTo(b)) || (b === from && actionTo(a)))),
-        })}
-      </div>
-      ${error ? `<div class="panel error">${esc(error)}</div>` : ''}
-      ${panel}
-      ${g ? scorePanel() + logPanel() : ''}
-      ${g ? `<div class="map-tools"><button class="link" data-act="new">Abandon this game and start a new one</button></div>` : ''}
-      <p class="fine legend-line">${icon('oil')} oil (extra turn card) · ${icon('poi')} point of interest (special card) · ★ capital (start-location card). Coloured outlines show who holds a territory. A is one sea zone, drawn as a half circle on each edge; B and C tabs are sea lanes joining the matching letter on the other edge.</p>`;
+      <div class="game-layout">
+        <div class="game-board">
+          <div class="map-toolbar">
+            ${g ? `<button class="btn btn-small" data-act="undo" ${undo.length ? '' : 'disabled'}>Undo</button>` : ''}
+            <span class="fine">Zoom</span>
+            <div class="seg seg-small">${ZOOMS.map((z, i) => `<button role="radio" aria-checked="${i === (G.zoom || 0)}" data-act="zoom" data-z="${i}">${z}×</button>`).join('')}</div>
+          </div>
+          <div class="map-wrap">
+            ${boardSvg(B(), {
+              units: (id) => sp(id)?.units || 0,
+              owner: (id) => sp(id)?.owner,
+              classes: spaceClasses,
+              ownerTint: true,
+              palette: pal(),
+              fit: true,
+              zoom,
+              arrow,
+              hotLink: (a, b) => Boolean(!cardPlay && from && ((a === from && actionTo(b)) || (b === from && actionTo(a)))),
+            })}
+          </div>
+          <p class="fine legend-line">${icon('oil')} oil (extra turn card) · ${icon('poi')} point of interest (special card) · ★ capital (start-location card). Coloured outlines show who holds a territory. A is one sea zone, drawn as a half circle on each edge; B and C tabs are sea lanes joining the matching letter on the other edge.</p>
+        </div>
+        <aside class="game-side">${side}</aside>
+      </div>`;
   }
 
   // ----- events ------------------------------------------------------------------
+  function startCardPlay(player, cardId, faction) {
+    resetSelection();
+    cardPlay = { player, cardId, faction, params: {}, skipped: [], done: [] };
+    const fields = cardFields(G.g, player, cardId, faction, {});
+    if (!fields.length) playCardNow();
+  }
+  function playCardNow() {
+    const { player, cardId, faction, params } = cardPlay;
+    cardPlay = null;
+    act({ type: 'card', player, card: cardId, faction, ...params });
+  }
+
   root.addEventListener('click', (e) => {
-    const sp = e.target.closest('[data-id]');
-    if (sp && sp.closest('svg')) { tap(sp.dataset.id); return; }
+    const spEl = e.target.closest('[data-id]');
+    if (spEl && spEl.closest('svg')) { tap(spEl.dataset.id); return; }
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const g = G.g;
@@ -422,17 +691,42 @@ export function createGameView(root) {
       case 'zoom': G.zoom = Number(el.dataset.z); persist(); break;
       case 'setup-players': G.setup.players = Number(el.dataset.n); persist(); break;
       case 'setup-per': G.setup.perPlayer = Number(el.dataset.n); persist(); break;
+      case 'setup-color': {
+        const c = setupColors();
+        const f = Number(el.dataset.f);
+        const i = Number(el.dataset.i);
+        const other = c.indexOf(i);
+        if (other >= 0) c[other] = c[f];
+        c[f] = i;
+        persist();
+        break;
+      }
+      case 'setup-name': return;
+      case 'setup-odds': G.setup.showOdds = el.dataset.v === '1'; persist(); break;
       case 'deal': deal(); break;
       case 'pick': pick(el.dataset.id); break;
       case 'abandon': G.draft = null; persist(); break;
       case 'new':
         if (g && g.phase !== 'over' && !confirm('Abandon this game?')) return;
-        G.g = null; G.draft = null; undo = []; resetSelection(); persist();
+        G.g = null; G.draft = null; G.colors = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
         break;
       case 'undo':
-        if (undo.length) { G.g = undo.pop(); resetSelection(); error = ''; persist(); }
+        if (undo.length) { G.g = undo.pop(); resetSelection(); cardPlay = null; error = ''; persist(); }
         break;
-      case 'pass': act({ type: 'pass' }); resetSelection(); break;
+      case 'draw':
+        undo = [];
+        activeFaction(g); // flips the next turn card, or ends the round when none are left
+        resetSelection();
+        persist();
+        break;
+      case 'pass': {
+        const t = g.turn;
+        if (g.cards.table.some((x) => x.card.kind === 'infrastructure' && x.faction === t.faction)) { resetSelection(); passPlace = true; break; }
+        if (act({ type: 'pass' }) && !canAct(g.turn)) act({ type: 'endTurn' });
+        resetSelection();
+        break;
+      }
+      case 'end-turn': act({ type: 'endTurn' }); resetSelection(); break;
       case 'cancel': resetSelection(); break;
       case 'cancel-target': target = null; amount = null; break;
       case 'amt-inc': amount = (amount ?? 0) + 1; break;
@@ -447,13 +741,16 @@ export function createGameView(root) {
       case 'attack': act({ type: 'attack', from, to: target }); resetSelection(); break;
       case 'dice': if (el.dataset.side === 'att') attDice = Number(el.dataset.n); else defDice = Number(el.dataset.n); break;
       case 'roll': {
-        const r = legal().find((x) => x.type === 'round');
-        act({ type: 'round', attDice: Math.min(attDice ?? 5, r.maxAttDice), defDice: Math.min(defDice ?? 5, r.maxDefDice) });
+        const r = legal().find((x) => x.type === 'roll');
+        act({ type: 'roll', attDice: Math.min(attDice ?? 5, r.maxAttDice), defDice: Math.min(defDice ?? 5, r.maxDefDice) });
         amount = null;
         break;
       }
+      case 'resolve': act({ type: 'resolve' }); amount = null; break;
       case 'roll-all':
-        while (g.phase === 'battle' && !g.battle.won) act({ type: 'round' });
+        while (g.phase === 'battle' && !g.battle.won && !g.stack.length) {
+          if (!act({ type: 'round' })) break;
+        }
         amount = null;
         break;
       case 'stop': act({ type: 'stop' }); resetSelection(); break;
@@ -464,6 +761,31 @@ export function createGameView(root) {
         break;
       }
       case 'step': placeStep = el.dataset.n === 'all' ? 'all' : Number(el.dataset.n); break;
+      case 'resolve-card': act({ type: 'resolveCard' }); break;
+      case 'view-hand': { const p = Number(el.dataset.p); viewer = viewer === p ? null : p; break; }
+      case 'hide-hand': viewer = null; break;
+      case 'play-card': startCardPlay(viewer, Number(el.dataset.card), Number(el.dataset.f)); break;
+      case 'discard': {
+        const type = discardOptions(g, viewer) === 'unit' ? 'discardForUnit' : 'desperate';
+        act({ type, player: viewer, card: Number(el.dataset.card) });
+        break;
+      }
+      case 'cp-choose': {
+        const v = el.dataset.num || /^\d+$/.test(el.dataset.v) ? Number(el.dataset.v) : el.dataset.v;
+        cardPlay.params[el.dataset.key] = v;
+        break;
+      }
+      case 'cp-card': {
+        const k = el.dataset.key;
+        const v = Number(el.dataset.v);
+        const cur = cardPlay.params[k] || [];
+        cardPlay.params[k] = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
+        break;
+      }
+      case 'cp-done': cardPlay.done.push(el.dataset.key); break;
+      case 'cp-skip': cardPlay.skipped.push(el.dataset.key); break;
+      case 'cp-cancel': cardPlay = null; break;
+      case 'cp-play': playCardNow(); break;
       default: return;
     }
     render();
@@ -473,6 +795,9 @@ export function createGameView(root) {
     const a = e.target.dataset.act;
     if (a === 'setup-board') { G.setup.board = e.target.value; persist(); render(); }
     if (a === 'amt-set') { amount = parseInt(e.target.value, 10) || 0; render(); }
+  });
+  root.addEventListener('input', (e) => {
+    if (e.target.dataset.act === 'setup-name') { G.setup.names[Number(e.target.dataset.p)] = e.target.value; persist(); }
   });
 
   render();

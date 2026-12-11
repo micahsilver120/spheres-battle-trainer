@@ -35,7 +35,11 @@ export function factionsPerPlayer(players) {
  * @param {number}  [opts.rounds]   override the game length
  * @param {string}  [opts.board]    'original' (default) or 'updated'
  */
-export function newGame({ players, seed = 1, starts, chooseStart, rounds, board = DEFAULT_BOARD } = {}) {
+/** A faction's display name (its colour, or a custom name), with its player's name if set. */
+export const factionName = (state, f) => state.factions[f]?.name ?? FACTION_NAMES[f];
+export const playerName = (state, p) => state.playerNames?.[p] || `Player ${p + 1}`;
+
+export function newGame({ players, seed = 1, starts, chooseStart, rounds, board = DEFAULT_BOARD, factionNames, playerNames } = {}) {
   const B = getBoard(board);
   if (!players || players.length < 2 || players.length > 8) throw new Error('2 to 8 factions');
   const n = players.length;
@@ -46,7 +50,8 @@ export function newGame({ players, seed = 1, starts, chooseStart, rounds, board 
     rounds: rounds ?? roundsFor(n),
     phase: 'actions', // 'mobilize' | 'actions' | 'battle' | 'over'
     players: Math.max(...players) + 1,
-    factions: players.map((player, i) => ({ id: i, name: FACTION_NAMES[i], player })),
+    factions: players.map((player, i) => ({ id: i, name: factionNames?.[i] || FACTION_NAMES[i], player })),
+    playerNames: playerNames || null,
     spaces: {}, // id -> { owner, units } for occupied spaces only
     cardHolder: {}, // capital id -> faction holding that start-location card
     deck: [],
@@ -84,7 +89,7 @@ export function newGame({ players, seed = 1, starts, chooseStart, rounds, board 
     state.spaces[cap] = { owner: f, units: START_UNITS };
     state.cardHolder[cap] = f;
   });
-  log(state, `Start: ${chosen.map((c, f) => `${FACTION_NAMES[f]} ${B.SPACES.get(c).name}`).join(', ')}`);
+  log(state, `Start: ${chosen.map((c, f) => `${factionName(state, f)} ${B.SPACES.get(c).name}`).join(', ')}`);
 
   buildTurnDeck(state);
   state.phase = 'actions';
@@ -204,7 +209,7 @@ export function startMobilization(state) {
   const order = placementOrder(state).filter((f) => mobilizationCount(state, f) > 0);
   state.phase = 'mobilize';
   state.mobilize = { order, index: 0, placedAny: false, remaining: order.length ? mobilizationCount(state, order[0]) : 0 };
-  log(state, `Mobilization order: ${order.map((f) => `${FACTION_NAMES[f]} (${mobilizationCount(state, f)})`).join(', ')}`);
+  log(state, `Mobilization order: ${order.map((f) => `${factionName(state, f)} (${mobilizationCount(state, f)})`).join(', ')}`);
   if (!order.length) finishMobilization(state);
   return state.mobilize;
 }
