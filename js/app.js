@@ -3,6 +3,7 @@ import { state, on, setRule } from './store.js';
 import { createBattleView } from './views/battle.js';
 import { createHeatmapView } from './views/heatmap.js';
 import { createTableView } from './views/table.js';
+import { createMapView } from './views/map.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -58,6 +59,7 @@ syncSettings();
 
 // ----- views -----------------------------------------------------------------
 const battle = createBattleView(views.battle);
+createMapView(views.map);
 createHeatmapView(views.heat);
 createTableView(views.table);
 
@@ -65,5 +67,6 @@ on('load-battle', ({ a, d, context }) => {
   battle.load(a, d, context);
   showTab('battle');
 });
+on('apply-battle', () => showTab('map'));
 
 showTab(location.hash.slice(1));
