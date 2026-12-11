@@ -38,11 +38,14 @@ Work goes top to bottom. Each item is committed on its own.
 
 72 cards, 34 kinds. Images are saved locally in `../soi-assets/` (not in this public repo).
 
-- [ ] Card data: name, count, timing (own turn / opponent's turn / combat / mobilization), effect
-- [ ] Deck, drawing (points of interest, Research, Diplomacy), hand, discard
-- [ ] Discard a card for +1 unit at mobilization
-- [ ] Card effects in the engine, each with tests
-- [ ] Card play in the app, including cards played on an opponent's turn (Intercept, Sub Strike, Anti-Air, Spark Unrest)
+- [x] Card data: name, count, timing (own turn / opponent's turn / combat / mobilization), effect
+- [x] Deck, drawing (points of interest, Research, Diplomacy), hand, discard
+- [x] Discard a card for +1 unit at mobilization
+- [x] Card effects in the engine, each with tests
+- [x] Card play in the app, including cards played on an opponent's turn (Intercept, Sub Strike, Anti-Air, Spark Unrest)
+- [x] Hotseat: full-screen board, player names and colours, visible turn-card draws, odds on/off
+- [ ] Diplomacy: let the player choose which 2 cards to keep and who gets the rest (now automatic)
+- [ ] Card choices made automatically for now: Combat Copter picks the 2 dice that matter most; Special Forces dice count as kills first, then blocks
 
 Card counts read from the sheets:
 
