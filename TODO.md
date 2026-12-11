@@ -37,14 +37,16 @@ Work goes top to bottom. Each item is committed on its own.
 ## Next session (requested 2026-12-11), in this order
 
 1. Hotseat fixes (both boards)
-   - [ ] Start-location draft: add a "pass the device" screen between players so the next player can't see what was picked
-   - [ ] Turn deck display: show only cards left and cards drawn, not how many each faction has left
-   - [ ] Information settings at setup, each on/off, for practice vs real games: attack odds (done), turn cards per faction, other players' hand sizes, opponents' production / mobilization numbers, score table, others as they come up
-   - [ ] Production tracker view drawn like the printed board tracker (regional production 1–49 → units, spheres + capital cities rows, oil barrels 0–7 → 2–9 turn cards), with each faction's marker on it; keep the score table too for quick glance. The engine's numbers already match the tracker (production → floor(p/3)+1, max 17; turn cards = 2 + oil)
-   - [ ] Check every sea-zone connection line on both boards; any line crossing land gets curved around it (like the Japan bend)
-2. [ ] AI opponent to practice against (rule-based first, using the exact odds)
-3. [ ] AI vs AI games for playtesting and balance reports
-4. [ ] Online play on separate devices with a room code (later, quality of life)
+   - [x] Start-location draft: add a "pass the device" screen between players so the next player can't see what was picked
+   - [x] Turn deck display: show only cards left and cards drawn, not how many each faction has left
+   - [x] Information settings at setup, each on/off, for practice vs real games: attack odds (done), turn cards per faction, other players' hand sizes, opponents' production / mobilization numbers, score table, others as they come up
+   - [x] Production tracker view drawn like the printed board tracker (regional production 1–49 → units, spheres + capital cities rows, oil barrels 0–7 → 2–9 turn cards), with each faction's marker on it; keep the score table too for quick glance. The engine's numbers already match the tracker (production → floor(p/3)+1, max 17; turn cards = 2 + oil)
+   - [x] Check every sea-zone connection line on both boards; any line crossing land gets curved around it (like the Japan bend)
+2. [x] AI opponent to practice against (rule-based first, using the exact odds)
+3. [x] AI vs AI games for playtesting and balance reports
+4. [ ] Online play on separate devices with a room code (needs a small relay service: GitHub Pages can't pass moves between devices)
+- [ ] Stronger AI: smarter naval play and card targets (the simple AI turtles well in the Americas, which may inflate those starts' win rates)
+- [ ] Reports: rerun after AI improvements; first results in reports/ (Americas starts win far above a fair share on the original board)
 
 ## Special cards (last step before AI training)
 
@@ -78,8 +80,8 @@ Card counts read from the sheets:
 
 ## AI
 
-- [ ] Rule-based AI using the exact odds (attack when the odds and the prize are good)
-- [ ] Practice mode: play against AI factions in the app
+- [x] Rule-based AI using the exact odds (attack when the odds and the prize are good)
+- [x] Practice mode: play against AI factions in the app
 - [ ] Search AI (Monte Carlo tree search) on top of the engine, with difficulty levels
 - [ ] Optional: learned AI trained by self-play, only if search is not strong enough
 
@@ -105,11 +107,11 @@ Card counts read from the sheets:
 
 ### Tools
 
-- [ ] Command-line runner: thousands of AI games with no browser (`node tools/simulate.js`)
-- [ ] Reports: win rate by start location, sphere, faction count and board
+- [x] Command-line runner: thousands of AI games with no browser (`node tools/simulate.mjs`)
+- [x] Reports: win rate by start location, sphere, faction count and board
 - [ ] Reports: how often each sphere is taken, average game length, card impact
 - [ ] Reports: strategy profile of winners (attacks per turn, sea moves, sphere timing, cards held)
 - [ ] Reports: card power and situational scores, attack cost vs reward by situation
-- [ ] Reports: value of each space, with suggested production / oil / point-of-interest tweaks
-- [ ] Compare the original and updated boards
+- [x] Reports: value of each space, with suggested production / oil / point-of-interest tweaks
+- [x] Compare the original and updated boards
 - [ ] Try rule changes (production table, turn deck, special dice) and compare results

@@ -662,7 +662,8 @@ export function defaultParams(state, player, cardId, faction, choose = () => 0) 
       break;
     }
     case 'icbm': params = { target: one(B.CAPITALS.filter((id) => unitsOn(state, id) > 0 && ownerOf(state, id) !== faction)) }; break;
-    case 'revolution': params = { pick: one(state.cards.discard)?.id }; break;
+    // Never fetch another Revolution: two of them could trade places forever.
+    case 'revolution': params = { pick: one(state.cards.discard.filter((c) => c.kind !== 'revolution'))?.id }; break;
     case 'diplomacy': params = {}; break;
     case 'maritimePower': {
       const z = one(emptySeaNextToMine);
