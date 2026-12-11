@@ -108,8 +108,8 @@ export const LINK_BENDS = {
     "phil|kor": {
       "via": [
         {
-          "x": 970,
-          "y": 218
+          "x": 976,
+          "y": 224
         },
         {
           "x": 968,
