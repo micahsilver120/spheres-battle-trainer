@@ -100,9 +100,9 @@ export function writeReport(games) {
       for (const b of LEVEL_IDS) if (a !== b) { W += pair[a][b].w; D += (pair[a][b].n + 0) / (s[a] + s[b]); }
       if (D > 0 && W > 0) s[a] = W / D;
     }
-    const base = s.rules; for (const l of LEVEL_IDS) s[l] /= base;
+    const base = s.low; for (const l of LEVEL_IDS) s[l] /= base;
   }
-  const elo = Object.fromEntries(LEVEL_IDS.map((l) => [l, Math.round(400 * Math.log10(s[l]))]));
+  const elo = Object.fromEntries(LEVEL_IDS.map((l) => [l, 1000 + Math.round(400 * Math.log10(s[l]))]));
   const predicted = (a, b) => 1 / (1 + 10 ** ((elo[b] - elo[a]) / 400));
 
   const lines = [];
@@ -110,7 +110,7 @@ export function writeReport(games) {
   lines.push('# AI strength tournament', '');
   lines.push(`${games.length} games so far (${totalHours.toFixed(1)} hours of computer time), original board. 5-player games count half in the combined numbers.`, '');
   lines.push('Levels: **Easy**, **Medium** and **Hard** are the search AI with more simulated games per decision. **Rules** is the plain rule AI, kept only as a fixed baseline to measure against.', '');
-  lines.push('## Rating', '', 'On the chess Elo scale, with Rules at 0. A gap of 120 means the stronger one wins 2 games in 3 head to head; 240 means 4 in 5.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
+  lines.push('## Rating', '', 'On the chess Elo scale, with Easy at 1000. A gap of 120 means the stronger one wins 2 games in 3 head to head; 240 means 4 in 5.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
   for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${elo[a]} | ${a === 'low' ? '' : pct(predicted(a, 'low'))} | ${a === 'medium' ? '' : pct(predicted(a, 'medium'))} | ${a === 'high' ? '' : pct(predicted(a, 'high'))} |`);
   lines.push('', 'Target: Medium beats Easy 2 games in 3, Hard beats Medium 2 in 3 (so Hard beats Easy about 4 in 5).', '');
   const table = (title, m, note) => {
@@ -133,6 +133,13 @@ export function writeReport(games) {
   }
   lines.push('');
   writeFileSync(REPORT_FILE, `${lines.join('\n')}\n`);
+  // Once there are enough games, the app shows these measured ratings.
+  if (games.length >= 50) {
+    writeFileSync(new URL('js/engine/level-ratings.js', ROOT), `// Elo rating of each AI level, Easy = 1000 (the chess scale: +120 wins 2 games in 3).
+// Measured by tools/tournament.mjs from ${games.length} games; it rewrites this file.
+export const LEVEL_RATINGS = ${JSON.stringify({ measured: true, games: games.length, ...elo })};
+`);
+  }
   return { elo };
 }
 

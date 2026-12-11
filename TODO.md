@@ -45,8 +45,10 @@ Work goes top to bottom. Each item is committed on its own.
 2. [x] AI opponent to practice against (rule-based first, using the exact odds)
 3. [x] AI vs AI games for playtesting and balance reports
 4. [ ] Online play on separate devices with a room code (needs a small relay service: GitHub Pages can't pass moves between devices)
+   - [ ] Player profiles with Elo ratings, on the same scale as the AI levels (Easy = 1000), so a player's strength can be measured against the AI and the AI matched to them
+   - [ ] Multiplayer rating method: start with pairwise Elo (each game = head-to-head results between every pair of players: the winner beats each other player, tied winners split), because it's simple and matches the AI tournament. Consider Plackett-Luce (models the whole finishing order; the usual recommendation now, e.g. the OpenSkill library) or TrueSkill (Bayesian, also tracks how sure a rating is) once there are enough games. Weight 5-player games half, as in the AI tournament. Sources: arxiv.org/abs/2008.06787, arxiv.org/abs/2401.05451, eprints.whiterose.ac.uk/id/document/2852485
 - [x] Search AI (Easy / Medium / Hard = simulated games per move); the Rules option was removed from the Game page
-- [ ] Strength tournament (`node tools/tournament.mjs`, report in reports/strength.md); tune Easy/Medium/Hard so each level beats the one below 2 games in 3 (Hard beats Easy ~4 in 5)
+- [ ] Strength tournament (`node tools/tournament.mjs`, report in reports/strength.md); AI levels: Easy 20, Medium 80, Hard 320 simulated games per move (halved 2026-12-11 for speed), each with an Elo rating shown at setup (targets until measured); tune so each level beats the one below 2 games in 3 (Hard beats Easy ~4 in 5)
 - [ ] Neural network (step 2): train on a mix of 1v1 ×3 factions, 1v1 ×4, 3, 4 and 5 players (none above 5); 5-player games count half when scoring
 - [ ] Balance reports from the strongest AI: start locations, spheres, territories, cards (and how situational), strategies, attack tipping point
 - [ ] Stronger AI: smarter naval play and card targets (the simple AI turtles well in the Americas, which may inflate those starts' win rates)

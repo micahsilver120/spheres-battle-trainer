@@ -11,6 +11,7 @@ import {
   factionName, playerName, cardOptions, cardFactions, cardFields, checkCard, discardOptions,
   roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction,
 } from '../engine/index.js';
+import { LEVEL_RATINGS } from '../engine/level-ratings.js';
 import { boardSvg } from './board-svg.js';
 import { icon } from './map-symbols.js';
 import { state, save } from '../store.js';
@@ -125,7 +126,7 @@ export function createGameView(root) {
       return `<div class="player-setup">
         <div class="row"><input class="name-input" type="text" maxlength="16" placeholder="${isAISetup(p) ? `AI ${p + 1}` : `Player ${p + 1}`}" value="${esc(s.names[p] || '')}" data-act="setup-name" data-p="${p}" aria-label="Player ${p + 1} name">
           <div class="seg seg-small"><button role="radio" aria-checked="${!isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="human">Human</button><button role="radio" aria-checked="${isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="ai">AI</button></div></div>
-        ${isAISetup(p) ? `<div class="row"><span class="fine">Strength</span><select data-act="setup-level" data-p="${p}" aria-label="AI strength">${AI_LEVELS.map(([v, l]) => `<option value="${v}"${(s.levels?.[p] || 'medium') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
+        ${isAISetup(p) ? `<div class="row"><span class="fine">Strength</span><select data-act="setup-level" data-p="${p}" aria-label="AI strength">${AI_LEVELS.map(([v, l]) => `<option value="${v}"${(s.levels?.[p] || 'medium') === v ? ' selected' : ''}>${l} · Elo ${LEVEL_RATINGS.measured ? '' : '~'}${LEVEL_RATINGS[v]}</option>`).join('')}</select></div>` : ''}
         ${mine.map((f) => `<div class="chips" role="radiogroup" aria-label="Colour">${FACTIONS.map((c, i) => `<button class="chip${colors[f] === i ? ' on' : ''}" style="--c:${c.color}" title="${c.name}" data-act="setup-color" data-f="${f}" data-i="${i}" aria-label="${c.name}"></button>`).join('')}</div>`).join('')}
       </div>`;
     }).join('');

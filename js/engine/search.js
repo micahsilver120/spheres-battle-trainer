@@ -14,9 +14,9 @@ export const LEVELS = {
   // Strength = simulated games per decision (same on every device). 'rules' is the plain
   // rule AI, kept as the baseline in strength tests and as the player inside simulations.
   rules: { label: 'Rules', playouts: 0, ms: 0 },
-  low: { label: 'Easy', playouts: 40, ms: 300 },
-  medium: { label: 'Medium', playouts: 160, ms: 1200 },
-  high: { label: 'Hard', playouts: 640, ms: 4000 },
+  low: { label: 'Easy', playouts: 20, ms: 300 },
+  medium: { label: 'Medium', playouts: 80, ms: 1200 },
+  high: { label: 'Hard', playouts: 320, ms: 4000 },
 };
 
 const solvers = new Map();
