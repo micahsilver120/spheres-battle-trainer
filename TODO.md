@@ -19,17 +19,19 @@ Work goes top to bottom. Each item is committed on its own.
 - [x] Smoother borders on both boards (Congo and other complex borders)
 - [x] Updated board (from the PDF): 79 territories, 20 spheres, 25 sea zones, links
 - [x] Board choice: original by default, updated as an option (Map tab now; game setup next)
+- [x] Edge connectors: A is one sea zone on both edges; B and C are lanes around the board
 - [x] Original board: Black Sea and Caspian Sea are open water; Ukraine–Turkey only by strait
 - [ ] Your review of both boards (names, values, oil, compass, capitals, links) and my fixes
 
 ## Playable game in the app
 
-- [ ] Hotseat play on the Map tab: new game setup, whose turn, legal moves highlighted
-- [ ] Battle flow inside a game, with exact odds shown for each attack and each round
-- [ ] Mobilization screen: units to place, placement order
-- [ ] Score panel: spheres, capitals, start cards, production, oil, turn deck
+- [x] Hotseat play (Game tab): new game setup, start-card draft, whose turn, legal moves highlighted
+- [x] Battle flow inside a game, with exact odds shown for each attack and each round
+- [x] Mobilization screen: units to place, placement order
+- [x] Score panel: spheres, capitals, start cards, production, oil, turn deck
 - [ ] Sandbox mode: set up any position and play from it
-- [ ] Save and load games; replay a game from its seed and moves
+- [ ] Save and load several games; replay a game from its seed and moves (the current game already survives a reload)
+- [ ] Your feedback after playing a hotseat game
 
 ## Special cards (last step before AI training)
 
