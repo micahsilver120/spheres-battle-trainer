@@ -175,9 +175,10 @@ const EFFECTS = {
       if (!top.length) throw new Error('the special card deck is empty');
       if (params.pick !== undefined && !top.some((c) => c.id === params.pick)) throw new Error('pick one of the top 3 cards');
     },
-    apply(state, { player, params }) {
+    apply(state, { player, params, entry }) {
       const top = state.cards.deck.splice(0, 3);
       const keep = top.find((c) => c.id === params.pick) || top[0];
+      Object.assign(seenRecord(state, entry) || {}, { shown: top.map((c) => c.kind), picked: keep.kind });
       state.cards.hands[player].push(keep);
       state.cards.deck.push(...top.filter((c) => c !== keep));
       log(state, `  reveals ${top.map(cardName).join(', ')}; keeps ${cardName(keep)}`);
@@ -250,10 +251,11 @@ const EFFECTS = {
       if (!state.cards.discard.length) throw new Error('the discard pile is empty');
       if (params.pick !== undefined && !state.cards.discard.some((c) => c.id === params.pick)) throw new Error('pick a card from the discard pile');
     },
-    apply(state, { player, params }) {
+    apply(state, { player, params, entry }) {
       const pile = state.cards.discard;
       const i = Math.max(0, pile.findIndex((c) => c.id === params.pick));
       const [c] = pile.splice(i, 1);
+      Object.assign(seenRecord(state, entry) || {}, { picked: c.kind, from: 'discard' });
       state.cards.hands[player].push(c);
       log(state, `  takes ${cardName(c)} from the discard pile`);
     },
@@ -264,16 +266,18 @@ const EFFECTS = {
     // params.deal === 'choose' (a person playing): the cards are drawn and shown, then the
     // player deals them with a { type: 'diplomacyDeal' } action. Otherwise dealt at once.
     // The drawn cards are the top (players + 1) of the deck, shown to everyone.
-    apply(state, { player, params }) {
+    apply(state, { player, params, entry }) {
       const n = state.players + 1;
       const drawn = [];
       for (let i = 0; i < n; i++) { const c = drawCard(state, player); if (c) drawn.push(takeFromHand(state, player, c.id)); }
+      const rec = seenRecord(state, entry);
+      if (rec) rec.shown = drawn.map((c) => c.kind);
       if (params.deal === 'choose' && drawn.length > 2) {
-        state.cards.deal = { player, drawn };
+        state.cards.deal = { player, drawn, seen: entry?.seen };
         log(state, `  draws ${drawn.map(cardName).join(', ')}`);
         return;
       }
-      dealDiplomacy(state, player, drawn, params);
+      dealDiplomacy(state, player, drawn, params, rec);
     },
   },
   draft: { apply(state) { state.mobilize.remaining += 2; } },
@@ -452,10 +456,11 @@ const EFFECTS = {
 
 // Diplomacy: the player keeps 2 of the drawn cards and gives one to each other player
 // (any left over also go to the player). Missing choices fall back to card order.
-function dealDiplomacy(state, player, drawn, params) {
+function dealDiplomacy(state, player, drawn, params, rec = null) {
   const keep = (params.keep || []).map((id) => drawn.find((c) => c.id === id)).filter(Boolean);
   for (const c of drawn) if (keep.length < 2 && !keep.includes(c)) keep.push(c);
   let rest = drawn.filter((c) => !keep.includes(c));
+  const given = {};
   state.cards.hands[player].push(...keep);
   for (let p = 0; p < state.players; p++) {
     if (p === player || !rest.length) continue;
@@ -463,9 +468,11 @@ function dealDiplomacy(state, player, drawn, params) {
     const c = rest.find((x) => x.id === want) || rest[0];
     rest = rest.filter((x) => x !== c);
     state.cards.hands[p].push(c);
+    given[p] = c.kind;
     log(state, `  gives ${cardName(c)} to ${playerName(state, p)}`);
   }
   state.cards.hands[player].push(...rest);
+  if (rec) Object.assign(rec, { kept: [...keep, ...rest].map((c) => c.kind), gave: given });
   log(state, `  ${playerName(state, player)} keeps ${keep.map(cardName).join(' and ')}`);
 }
 
@@ -558,6 +565,12 @@ function noteCard(state, rec) {
   return state.cardsSeen.list.length - 1;
 }
 
+// The cardsSeen record of a played card (stack entry), if it is still this round's.
+function seenRecord(state, entry) {
+  const rec = entry && entry.seen != null ? state.cardsSeen?.list[entry.seen] : null;
+  return rec && rec.kind === entry.kind && rec.round === state.round ? rec : null;
+}
+
 function playCard(state, action) {
   const { player, card: cardId } = action;
   const held = state.cards.hands[player]?.find((c) => c.id === cardId);
@@ -634,7 +647,8 @@ export const CARD_HANDLERS = {
     const others = Math.min(state.players - 1, d.drawn.length - 2);
     if (given.length !== others) throw new Error('give a card to each other player');
     state.cards.deal = null;
-    dealDiplomacy(state, player, d.drawn, { keep, give });
+    const rec = d.seen != null ? state.cardsSeen?.list[d.seen] : null;
+    dealDiplomacy(state, player, d.drawn, { keep, give }, rec?.kind === 'diplomacy' ? rec : null);
   },
   // Special Forces: how many of this round's flexible special dice count as kills (the rest block).
   forcesSplit(state, { player, kills }) {

@@ -780,7 +780,17 @@ export function createGameView(root) {
       const card = esc(CARD_TYPES[r.kind].name);
       const what = r.use === 'unit' ? `discarded ${card} for +1 unit` : r.use === 'desperate' ? `discarded ${card} for an extra special die`
         : `played <b>${card}</b>${r.cancelled ? ' <span class="fine">(cancelled by Intercept)</span>' : ''}`;
-      return `<li>${pName(g, r.player)} ${what}${r.faction != null ? ` <span class="fine">for</span> ${facName(g, r.faction)}` : ''}</li>`;
+      const nm = (k) => esc(CARD_TYPES[k].name);
+      const extra = [];
+      if (r.shown) extra.push(`Shown to everyone: ${r.shown.map(nm).join(', ')}`);
+      if (r.kind === 'research' && r.picked) extra.push(`Kept <b>${nm(r.picked)}</b>; the others went to the bottom of the deck`);
+      if (r.kind === 'revolution' && r.picked) extra.push(`Took <b>${nm(r.picked)}</b> from the discard pile`);
+      if (r.kind === 'diplomacy' && r.kept) {
+        extra.push(`Kept <b>${r.kept.map(nm).join('</b> and <b>')}</b>`);
+        for (const [p, k] of Object.entries(r.gave || {})) extra.push(`Gave <b>${nm(k)}</b> to ${pName(g, Number(p))}`);
+      }
+      if (r.kind === 'diplomacy' && r.shown && !r.kept && g.cards.deal) extra.push('Dealing now…');
+      return `<li>${pName(g, r.player)} ${what}${r.faction != null ? ` <span class="fine">for</span> ${facName(g, r.faction)}` : ''}${extra.length ? `<div class="fine">${extra.join('<br>')}</div>` : ''}</li>`;
     }).join('');
     return `<div class="panel"><div class="mp-title">Cards played this round</div><ul class="seen-cards">${items}</ul></div>`;
   }

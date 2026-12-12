@@ -321,3 +321,24 @@ test('Special Forces by a person: chooses how many flexible dice are kills', () 
   assert.equal(r.attLoss, 0, 'counted as a block, it stops the defender\'s kill');
   assert.throws(() => applyAction(g, { type: 'forcesSplit', player: 1, kills: 0 }), /Special Forces/);
 });
+
+test('Research, Revolution and Diplomacy record what everyone was shown and what was chosen', () => {
+  const g = position([['fra', 0, 2], ['ger', 1, 2], ['ita', 2, 2]], { players: [0, 1, 2] });
+  const top = g.cards.deck.slice(0, 3);
+  play(g, 0, give(g, 0, 'research'), { pick: top[2].id });
+  const r = g.cardsSeen.list.at(-1);
+  assert.deepEqual(r.shown, top.map((c) => c.kind));
+  assert.equal(r.picked, top[2].kind);
+  const pile = g.cards.discard.at(-1); // the Research card itself
+  play(g, 0, give(g, 0, 'revolution'), { pick: pile.id });
+  assert.equal(g.cardsSeen.list.at(-1).picked, pile.kind);
+  g.phase = 'mobilize';
+  g.mobilize = { order: [0], index: 0, remaining: 1, placedAny: false };
+  play(g, 0, give(g, 0, 'diplomacy'), { deal: 'choose' });
+  const d = g.cards.deal.drawn;
+  applyAction(g, { type: 'diplomacyDeal', player: 0, keep: [d[0].id, d[1].id], give: { 1: d[2].id, 2: d[3].id } });
+  const rec = g.cardsSeen.list.at(-1);
+  assert.deepEqual(rec.shown, d.map((c) => c.kind));
+  assert.deepEqual(rec.kept, [d[0].kind, d[1].kind]);
+  assert.deepEqual(rec.gave, { 1: d[2].kind, 2: d[3].kind });
+});
