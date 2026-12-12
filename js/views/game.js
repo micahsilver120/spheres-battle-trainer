@@ -100,6 +100,26 @@ export function createGameView(root) {
   if (useLocalRooms) window.soiOnline = () => ({ online, G }); // test mode only: for checking sync
   const isHostMe = () => Boolean(online && online.room.host === online.t.me()?.id);
 
+  // Online games you're in, kept on this device so you can step out and come back.
+  const MY_ROOMS = 'soi-my-rooms';
+  const myRooms = () => { try { return JSON.parse(localStorage.getItem(MY_ROOMS)) || []; } catch { return []; } };
+  const saveMyRooms = (list) => localStorage.setItem(MY_ROOMS, JSON.stringify(list.slice(0, 12)));
+  function rememberRoom(room, extra = {}) {
+    const list = myRooms().filter((x) => x.code !== room.code);
+    const old = myRooms().find((x) => x.code === room.code) || {};
+    saveMyRooms([{ ...old, code: room.code, names: room.seats.map((x) => x.name), at: Date.now(), ...extra }, ...list]);
+  }
+  const forgetRoom = (code) => saveMyRooms(myRooms().filter((x) => x.code !== code));
+  function myRoomsPanel() {
+    const list = myRooms().filter((x) => !online || x.code !== online.code);
+    if (!list.length || !transport()?.me()) return '';
+    const rows = list.map((x) => `<div class="row"><span><b class="room-code">${esc(x.code)}</b> ${esc((x.names || []).join(', '))}${x.over ? ' <span class="fine">(finished)</span>' : ''}</span>
+      <span class="row-r"><button class="btn btn-small btn-primary" data-act="online-return" data-code="${esc(x.code)}">${x.over ? 'View' : 'Return'}</button>
+      <button class="btn btn-small" data-act="online-forget" data-code="${esc(x.code)}">Remove</button></span></div>`).join('');
+    return `<div class="panel"><div class="mp-title">Your online games</div>${rows}
+      <p class="fine">They stay saved online while you play something else here. Your game on this device is kept too.</p></div>`;
+  }
+
   function enterRoom(t, room, seat) {
     if (!online) localG = G;
     G = { v: GAME_VERSION, zoom: localG.zoom, aiSpeed: localG.aiSpeed, setup: { ...localG.setup }, g: null, draft: null, colors: null };
@@ -107,6 +127,7 @@ export function createGameView(root) {
     online = { t, code: room.code, room, seat, v: -1, chain: Promise.resolve(), unsub: null };
     online.unsub = t.watch(room.code, (r) => applyRoom(r));
     sessionStorage.setItem('soi-online-room', room.code);
+    rememberRoom(room);
     viewer = seat; undo = []; resetSelection(); cardPlay = null;
     applyRoom(room);
   }
@@ -114,7 +135,7 @@ export function createGameView(root) {
   function leaveOnline() {
     if (!online) return;
     online.unsub?.();
-    if (online.room.status === 'lobby') leaveRoom(online.t, online.code).catch(() => {});
+    if (online.room.status === 'lobby') { leaveRoom(online.t, online.code).catch(() => {}); forgetRoom(online.code); }
     online = null;
     G = localG || state.game;
     localG = null;
@@ -132,6 +153,7 @@ export function createGameView(root) {
         const gm = JSON.parse(room.game);
         const before = G.g ? `${G.g.log.length}|${G.g.phase}` : '';
         for (const k of SHARED) G[k] = gm[k] ?? null;
+        if (G.g?.phase === 'over' && !myRooms().find((x) => x.code === room.code)?.over) rememberRoom(room, { over: true });
         if (!G.g || `${G.g.log.length}|${G.g.phase}` !== before) { resetSelection(); error = ''; if (cardPlay?.player !== online.seat) cardPlay = null; }
         undo = [];
       }
@@ -230,7 +252,7 @@ export function createGameView(root) {
       <div class="row"><input class="name-input" type="text" maxlength="6" placeholder="Room code" data-act="online-code" aria-label="Room code" value="${esc(joinCode)}">
         <button class="btn" data-act="online-join">Join</button></div>
       <p class="fine">Hosting uses the players set above: you take seat 1, other Human seats are open for people to join, AI seats are played by your device.</p>` : '';
-    return `<details class="infoset" open><summary>Play online</summary>${account}${rooms}${onlineError ? `<p class="error">${esc(onlineError)}</p>` : ''}</details>`;
+    return `<details class="infoset" open><summary>Play online</summary>${account}${rooms}${onlineError ? `<p class="error">${esc(onlineError)}</p>` : ''}</details>${myRoomsPanel()}`;
   }
   let joinCode = '';
 
@@ -411,7 +433,7 @@ export function createGameView(root) {
       return `<div class="panel"><div class="mp-title">Pass the device</div>
         <p>Hand it to <b>${esc(d.names[d.players[f]])}</b>, who picks a start location for ${draftLabel(f)}. Picks stay hidden until everyone has chosen.</p>
         <div class="actions"><button class="btn btn-primary" data-act="draft-ready">I'm ${esc(d.names[d.players[f]])}: show my cards</button>
-        <button class="btn" data-act="abandon">Cancel</button></div></div>`;
+        <button class="btn" data-act="abandon">${online ? 'Step out' : 'Cancel'}</button></div></div>`;
     }
     const cards = d.pile.slice(0, 2);
     const b = B();
@@ -428,7 +450,7 @@ export function createGameView(root) {
         <p>${draftLabel(f)}: keep one card. The other goes to the bottom of the pile.</p>
         <div class="startcards">${cards.map(card).join('')}</div>
         ${d.picks.length ? `<p class="fine">${d.picks.length} of ${d.players.length} chosen (hidden until everyone has picked).</p>` : ''}
-        <div class="actions"><button class="btn" data-act="abandon">Cancel</button></div>
+        <div class="actions"><button class="btn" data-act="abandon">${online ? 'Step out' : 'Cancel'}</button></div>
       </div>`;
   }
 
@@ -1138,8 +1160,9 @@ export function createGameView(root) {
         ${mainPanel(g)}
         ${cardsSeenPanel(g)}
         ${handsPanel()}${G.info?.scores === false ? '' : trackerPanel() + scorePanel()}${G.info?.log === false ? '' : logPanel()}
-        <div class="map-tools"><button class="link" data-act="new">Abandon this game and start a new one</button></div>`;
-    } else side = G.draft ? draftPanel() : online ? lobbyPanel() : setupPanel();
+        ${online ? '' : myRoomsPanel()}
+        <div class="map-tools"><button class="link" data-act="new">${online ? `Step out of this online game (it stays saved; come back with code ${online.code})` : 'Abandon this game and start a new one'}</button></div>`;
+    } else side = G.draft ? draftPanel() + (online ? '' : myRoomsPanel()) : online ? lobbyPanel() : setupPanel();
 
     const sp = (id) => (g ? g.spaces[id] : null);
     const arrow = g?.phase === 'battle' ? { from: g.battle.from, to: g.battle.to } : (from && target ? { from, to: target } : null);
@@ -1329,6 +1352,14 @@ export function createGameView(root) {
       }
       case 'online-start': if (isHostMe() && roomFull(online.room)) startRoom(); break;
       case 'online-leave': leaveOnline(); break;
+      case 'online-forget': forgetRoom(el.dataset.code); break;
+      case 'online-return': {
+        const code = el.dataset.code;
+        onlineError = '';
+        if (online) leaveOnline();
+        joinByCode(code).catch((err) => { onlineError = err.message; if (/No game/.test(err.message)) forgetRoom(code); render(); });
+        return;
+      }
       case 'export-games': {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }));
@@ -1344,9 +1375,16 @@ export function createGameView(root) {
       case 'draft-ready': G.draft.ready = true; persist(); break;
       case 'deal': deal(); break;
       case 'pick': pick(el.dataset.id); break;
-      case 'abandon': G.draft = null; persist(); break;
+      case 'abandon':
+        if (!online) { G.draft = null; persist(); break; }
+        // online: falls through to stepping out; the draft stays for everyone
       case 'new':
-        if (online) { if (confirm('Leave this online game?')) leaveOnline(); break; }
+        if (online) {
+          const msg = online.room.status === 'lobby' ? 'Leave this room?'
+            : `Step out of online game ${online.code}? It stays saved: come back any time from "Your online games" on the Game page.${isHostMe() ? ' While you are out, the AI seats and turn-card draws wait for you.' : ''}`;
+          if (confirm(msg)) leaveOnline();
+          break;
+        }
         if (g && g.phase !== 'over' && !confirm('Abandon this game?')) return;
         clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; G.levels = null; G.rec = null; G.result = null; thinking = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
         break;
