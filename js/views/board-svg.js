@@ -3,6 +3,35 @@ import { FACTIONS } from '../factions.js';
 import { SYMBOL_DEFS, territoryLabel, unitBadge } from './map-symbols.js';
 import { LINK_BENDS } from '../boards/link-bends.js';
 
+// Board territories are drawn 20% less saturated and player tokens 10% more, so the
+// tokens stand out against the map.
+const LAND_SATURATION = 0.8;
+const TOKEN_SATURATION = 1.1;
+
+/** Scale a #rrggbb colour's HSL saturation by `k` (capped at 100%). */
+export function saturate(hex, k) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (!d) return hex;
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  const sat = Math.min(1, (d / (1 - Math.abs(2 * l - 1))) * k);
+  const c = (1 - Math.abs(2 * l - 1)) * sat;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const [r1, g1, b1] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  const to = (v) => Math.round((v + l - c / 2) * 255).toString(16).padStart(2, '0');
+  return `#${to(r1)}${to(g1)}${to(b1)}`;
+}
+const landCache = new Map();
+const landColor = (hex) => { if (!landCache.has(hex)) landCache.set(hex, saturate(hex, LAND_SATURATION)); return landCache.get(hex); };
+const tokenPalette = (palette) => palette.map((p) => p && { ...p, color: saturate(p.color, TOKEN_SATURATION), outline: p.outline && saturate(p.outline, TOKEN_SATURATION) });
+
 // Control points that curve lines round land, by board (tools/check-links.mjs makes them).
 /**
  * @param {object} B        board from getBoard()
@@ -17,7 +46,8 @@ import { LINK_BENDS } from '../boards/link-bends.js';
  * @param {Array}   [o.palette]    faction id → { color, text }, for custom colours (default FACTIONS)
  * @param {boolean} [o.fit]        fill the width and fit the window height (zoom > 1 makes it wider)
  */
-export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => false, arrow = null, zoom = 1, ownerTint = false, palette = FACTIONS, fit = false }) {
+export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => false, arrow = null, zoom = 1, ownerTint = false, palette: basePalette = FACTIONS, fit = false }) {
+  const palette = tokenPalette(basePalette);
   // Label sizes are tuned for the original board's 950-unit-wide drawing.
   const k = B.viewBox.w / 950;
 
@@ -105,7 +135,7 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
 
   const lands = B.territories.map((t) => {
     const cls = ['land', ...classes(t.id)];
-    return `<path class="${cls.join(' ')}" data-id="${t.id}" d="${t.d}" fill="${B.SPHERE_BY_ID[t.sphere].color}"/>`;
+    return `<path class="${cls.join(' ')}" data-id="${t.id}" d="${t.d}" fill="${landColor(B.SPHERE_BY_ID[t.sphere].color)}"/>`;
   }).join('');
 
   // Owner outlines drawn on top of the land so neighbours don't cover them.
