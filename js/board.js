@@ -25,6 +25,7 @@ export function getBoard(id = DEFAULT_BOARD) {
     seas: data.SEAS,
     links: data.LINKS,
     neutralPath: data.NEUTRAL_PATH,
+    lakesPath: data.LAKES_PATH || '',
     SPACES,
     SPHERE_BY_ID: Object.fromEntries(data.SPHERES.map((s) => [s.id, s])),
     SPHERE_TERRITORIES: Object.fromEntries(

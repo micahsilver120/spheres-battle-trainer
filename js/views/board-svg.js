@@ -195,6 +195,7 @@ export function boardSvg(B, { units, owner, classes = () => [], hotLink = () => 
     <path class="neutral" d="${B.neutralPath}"/>
     <g class="lands">${lands}</g>
     <g class="tints">${tints}</g>
+    ${B.lakesPath ? `<path class="lake" d="${B.lakesPath}"/>` : ''}
     ${seas}
     ${arrowSvg}
     <g class="labels">${labels}</g>

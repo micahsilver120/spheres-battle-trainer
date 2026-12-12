@@ -216,6 +216,7 @@ main:has(#view-map:not([hidden])) { max-width: 1100px; }
 .board { display: block; height: auto; }
 .ocean { fill: #1b1e24; }
 .neutral { fill: #9a9da3; stroke: #1b1e24; stroke-width: .8; }
+.lake { fill: #1b1e24; stroke: rgba(255, 255, 255, .55); stroke-width: .7; pointer-events: none; vector-effect: non-scaling-stroke; }
 .land { stroke: #1b1e24; stroke-width: .9; stroke-linejoin: round; cursor: pointer; }
 .land:hover { filter: brightness(1.12); }
 .land.sel, .land.from { stroke: #fff; stroke-width: 2.4; }
