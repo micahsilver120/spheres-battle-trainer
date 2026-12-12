@@ -10,6 +10,10 @@ node tools/learn.mjs
 - Stop it any time with Ctrl+C. Run the same command again and it carries on.
 - It uses all but one processor core. To keep the computer more usable, add `--workers 4` (slower).
 
+## Where it stands (2026-12-12)
+
+`models/neural-v1.json`, trained while these tools were being built on 20,000 quick games (no Medium games), scored 75% against Hard over 28 games, 1 vs 1 (likely range 59–91%), thinking about 1.2 s per decision against Hard's 4 s. Not tested with 3 or more players yet. `learn.mjs` starts fresh with three times as many games.
+
 ## What it does
 
 1. **The basics.** 60,000 quick games by the simple rule AI, then a first network learns from them and is tested against Hard. If it passes, the job is done here.
