@@ -26,6 +26,8 @@ const MAX_UNDO = 30;
 // Actions that reveal something random or hidden: they can't be undone.
 const NO_UNDO = new Set(['roll', 'round', 'card', 'resolveCard', 'desperate']);
 const AI_LEVELS = [['low', 'Easy'], ['medium', 'Medium'], ['high', 'Hard']];
+// Cards whose effect doesn't depend on which of your factions plays them (the target is chosen instead).
+const ANY_FACTION_CARDS = new Set(['armsRace', 'conspiracy', 'diplomacy', 'revolution', 'intercept', 'sparkUnrest']);
 const AI_SPEEDS = [{ label: 'Slow', ms: 1100 }, { label: 'Normal', ms: 450 }, { label: 'Fast', ms: 60 }];
 const WHEN = {
   own: 'Your turn', place: 'When you place units', mobilize: 'Mobilization', mobStart: 'Start of mobilization',
@@ -179,7 +181,7 @@ export function createGameView(root) {
     if (a === 'view-hand') return Number(el.dataset.p) === me;
     if (a === 'play-card' || a === 'discard') return true; // from my own hand; the rules check the timing
     if (a.startsWith('cp-') || a === 'cancel-target') return cardPlay?.player === me || controller() === me;
-    if (a === 'resolve-card') return true;
+    if (a === 'resolve-card' || a === 'mob-continue') return true;
     if (a === 'sf-split') return Number(el.dataset.p) === me;
     if (g?.phase === 'battle' && ['let-roll', 'resolve'].includes(a) && isAI(playerOf(g, g.battle.attacker))) return playerOf(g, g.battle.defender) === me;
     const c = controller();
@@ -865,6 +867,21 @@ export function createGameView(root) {
       <p class="fine">Roll to the end skips the card windows between rounds.</p></div>`;
   }
 
+  // Start of mobilization: Arms Race can only be played before anyone places, so wait for the people.
+  const mobKey = (g) => `${g.round}|mob`;
+  function needMobWindow(g) {
+    if (g.phase !== 'mobilize' || g.mobilize.placedAny || g.stack.length || cardPlay || G.humanWindow === mobKey(g)) return false;
+    const hs = humans();
+    if (!hs.length) return false;
+    if (hs.length === 1) return cardOptions(g, hs[0]).some((o) => CARD_TYPES[o.card.kind].when === 'mobStart');
+    return hs.some((p) => g.cards.hands[p].length); // several people: don't give away who holds what
+  }
+  function mobWindowPanel(g) {
+    return `<div class="panel"><div class="mp-title">Mobilization is starting</div>
+      <p>Before anyone places units, any player may play <b>Arms Race</b> from their hand below (choose any faction to place first or last).</p>
+      <div class="actions"><button class="btn btn-primary" data-act="mob-continue">Continue: start placing</button></div></div>`;
+  }
+
   function mobilizePanel() {
     const g = G.g;
     const f = currentFaction(g);
@@ -994,7 +1011,7 @@ export function createGameView(root) {
       if (cur.optional) input += `<button class="btn btn-small" data-act="cp-skip" data-key="${cur.key}">Skip</button>`;
     }
     const problem = cur ? null : checkCard(g, cardPlay.player, cardPlay.cardId, cardPlay.faction, cardPlay.params);
-    return `<div class="panel panel-card"><div class="mp-title">${esc(type.name)} <span class="fine">&nbsp;for ${facName(g, cardPlay.faction)}</span></div>
+    return `<div class="panel panel-card"><div class="mp-title">${esc(type.name)}${ANY_FACTION_CARDS.has(c.kind) ? '' : ` <span class="fine">&nbsp;for ${facName(g, cardPlay.faction)}</span>`}</div>
       <p class="fine">${esc(type.text)}</p>
       ${c.kind === 'diplomacy' ? '<p class="fine">The cards drawn are shown to everyone; then you choose the 2 you keep and who gets each of the others.</p>' : ''}
       ${shown}${input}
@@ -1016,7 +1033,8 @@ export function createGameView(root) {
       const discard = discardOptions(g, viewer);
       body = hand.length ? `<ul class="hand">${hand.map((c) => {
         const t = CARD_TYPES[c.kind];
-        const facs = playable.has(c.id) ? cardFactions(g, viewer, c.id) : [];
+        const all = playable.has(c.id) ? cardFactions(g, viewer, c.id) : [];
+        const facs = ANY_FACTION_CARDS.has(c.kind) ? all.slice(0, 1) : all;
         const play = facs.map((f) => `<button class="btn btn-small btn-primary" data-act="play-card" data-card="${c.id}" data-f="${f}">Play${facs.length > 1 ? ` for ${esc(factionName(g, f))}` : ''}</button>`).join('');
         const disc = discard ? `<button class="btn btn-small" data-act="discard" data-card="${c.id}">${discard === 'unit' ? 'Discard: +1 unit' : 'Discard: extra special die'}</button>` : '';
         return `<li class="hcard${facs.length ? ' can' : ''}"><div class="hc-top"><b>${esc(t.name)}</b><span class="fine">${WHEN[t.when] || ''}</span></div>
@@ -1091,6 +1109,7 @@ export function createGameView(root) {
   function mainPanel(g) {
     if (g.cards.deal) return dealPanel(g);
     if (g.stack.length) return stackPanel();
+    if (needMobWindow(g)) return mobWindowPanel(g) + lastBattlePanel(g);
     if (g.phase === 'over') { finishGame(); return overPanel(); }
     if (awaitingDraw(g)) return drawPanel();
     const f = currentFaction(g);
@@ -1173,7 +1192,7 @@ export function createGameView(root) {
       return isAI(d.players[d.picks.length]) ? () => pick(aiDraftPick(d)) : null;
     }
     const g = G.g;
-    if (!g || g.phase === 'over' || cardPlay || g.cards.deal) return null;
+    if (!g || g.phase === 'over' || cardPlay || g.cards.deal || needMobWindow(g)) return null;
     if (awaitingDraw(g)) {
       if (!online && (!(G.types || []).includes('ai') || humans().length >= 2)) return null;
       return () => { activeFaction(g); G.rec?.actions.push({ type: 'draw' }); undo = []; persist(); };
@@ -1420,6 +1439,7 @@ export function createGameView(root) {
         break;
       }
       case 'cp-done': cardPlay.done.push(el.dataset.key); break;
+      case 'mob-continue': G.humanWindow = mobKey(g); persist(); break;
       case 'deal-keep': {
         const id = Number(el.dataset.v);
         const k = dealPick.keep;
