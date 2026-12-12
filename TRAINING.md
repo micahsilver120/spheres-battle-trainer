@@ -18,6 +18,16 @@ node tools/learn.mjs
 
 Games are a mix of 1 vs 1 (3 and 4 factions each), 3, 4 and 5 players. 5-player games count half.
 
+## How long it takes (7 cores)
+
+| Stage | About |
+|---|---|
+| The basics | half an hour |
+| Round 1: 1,000 Medium games | 7 hours |
+| Each training | a few minutes |
+| Each test against Hard | 1 to 4 hours |
+| Rounds 2 and 3: 600 games each | not measured yet; should be quicker than Medium's |
+
 ## Reading the result
 
 The test is 1 vs 1 against Hard and stops as soon as the answer is clear, at 100 games at most.
@@ -41,4 +51,6 @@ node tools/train.mjs --data medium --init models/r0.json --lr 0.0002 --out model
 node tools/gate.mjs --model models/r1.json
 ```
 
-`gate.mjs` can also test against another level (`--against medium`) or give the network more thinking (`--playouts 320`, `--depth 60`).
+`gate.mjs` can also test against another level (`--against medium`) or give the network more thinking (`--playouts 1280`, `--depth 60`).
+
+The network looks at 640 short futures per decision in the test, and only 160 when it plays itself for training, which is several times faster.

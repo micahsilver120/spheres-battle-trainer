@@ -2,7 +2,7 @@
 // the answer is clear (a sequential test), at most --max games.
 //
 //   node tools/gate.mjs --model models/r1.json
-//   node tools/gate.mjs --model models/r1.json --playouts 320 --depth 60
+//   node tools/gate.mjs --model models/r1.json --playouts 1280 --depth 60
 //
 // Games come in pairs with the same map and dice seed and the seats swapped, so a lucky start
 // helps both sides equally. Saved as it goes: stop any time, run it again to carry on.
@@ -49,7 +49,7 @@ async function workerMain() {
 }
 
 async function main() {
-  const o = argsOf({ model: 'models/r1.json', against: 'high', max: 100, playouts: 160, depth: 40, workers: defaultWorkers() });
+  const o = argsOf({ model: 'models/r1.json', against: 'high', max: 100, playouts: 640, depth: 40, workers: defaultWorkers() });
   const model = fileURLToPath(new URL(`../${o.model}`, import.meta.url));
   const text = readFileSync(model, 'utf8');
   // Results belong to this exact network and settings; a retrained one starts from zero.
@@ -97,7 +97,7 @@ async function main() {
   console.log(`Thinking time per decision: neural ${avg(0)} ms, ${opp} ${avg(1)} ms.`);
   console.log(v === 'pass' ? `PASS: clearly stronger than ${opp}, in line with winning 2 in 3.`
     : v === 'fail' ? `NOT YET: no sign it wins 2 in 3 against ${opp}.`
-      : `UNDECIDED at ${n} games: ${p >= HIGH ? 'it reached 67%, but only just' : 'better or about equal, but short of 67%'}.`);
+      : `UNDECIDED at ${n} games: ${p >= HIGH ? 'it reached 67%, but only just' : 'short of 67%, but too few games to rule it out'}.`);
   process.exitCode = v === 'pass' ? 0 : 3; // learn.mjs reads this
 }
 if (isMainThread) { if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e.message || e); process.exit(1); }); } else if (workerData) workerMain();
