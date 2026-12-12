@@ -1,5 +1,5 @@
 // The whole neural network job in one command. First the network learns the basics from very
-// many quick rule AI games. Then each round: play better training games, train on them, and test
+// many quick rule AI games, and is tested against Hard. If it doesn't pass, each round: play better training games, train on them, and test
 // against Hard. Round 1 uses Medium's games; later rounds use the network's own, which are
 // better. Ends when it passes the test.
 //
@@ -36,8 +36,15 @@ else {
   await train(basics, ['--data', `${o.prefix}rules`]);
 }
 
+const test = async (model) => {
+  console.log(`\n--- Test against Hard: ${model}`);
+  const ok = (await run('gate.mjs', ['--model', model, '--max', o.gate, '--workers', o.workers], [0, 3])) === 0;
+  if (ok) console.log(`\nFinished: ${model} passed. Tell Claude, and it can be added to the app as a new level.`);
+  return ok;
+};
+
 const sets = [];
-let passed = false;
+let passed = await test(basics); // if the quick games were enough, the long rounds aren't needed
 for (let r = 1; r <= o.rounds && !passed; r++) {
   const name = `${o.prefix}r${r}`; const model = `models/${name}.json`; const prev = `models/${o.prefix}r${r - 1}.json`;
   const tag = r === 1 ? `${o.prefix}medium` : `${name}-games`;
@@ -45,13 +52,11 @@ for (let r = 1; r <= o.rounds && !passed; r++) {
   console.log(`\n===== Round ${r} of up to ${o.rounds} =====`);
   if (existsSync(at(model))) console.log(`Already trained: ${model}`);
   else {
-    console.log('--- Step 1 of 3: training games');
+    console.log('--- Step 1 of 2: training games');
     await run('selfplay.mjs', ['--games', r === 1 ? o.games : o['more-games'], '--tag', tag, '--workers', o.workers, ...(r === 1 ? ['--level', 'medium'] : ['--level', 'nn', '--model', at(prev)])]);
-    console.log('\n--- Step 2 of 3: training');
+    console.log('\n--- Step 2 of 2: training');
     await train(model, ['--data', sets.join(','), '--init', basics, '--lr', 0.0002]);
   }
-  console.log('\n--- Step 3 of 3: test against Hard');
-  passed = (await run('gate.mjs', ['--model', model, '--max', o.gate, '--workers', o.workers], [0, 3])) === 0;
-  if (passed) console.log(`\nFinished: ${model} passed. Tell Claude, and it can be added to the app as a new level.`);
+  passed = await test(model);
 }
 if (!passed) console.log('\nAll rounds done without a pass. Show Claude the results above to decide what to change.');

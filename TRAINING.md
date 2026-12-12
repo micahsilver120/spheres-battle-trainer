@@ -12,9 +12,9 @@ node tools/learn.mjs
 
 ## What it does
 
-1. **The basics.** 60,000 quick games by the simple rule AI, then a first network learns from them.
-2. **Round 1.** 1,000 games of Medium against itself, the network trains on them, then a test against Hard.
-3. **Rounds 2 and 3**, only if the test wasn't passed: the network plays 600 games against itself, trains again, and is tested again.
+1. **The basics.** 60,000 quick games by the simple rule AI, then a first network learns from them and is tested against Hard. If it passes, the job is done here.
+2. **Round 1**, only if needed. 1,000 games of Medium against itself, the network trains on them, then a test against Hard.
+3. **Rounds 2 and 3**, only if needed: the network plays 600 games against itself, trains again, and is tested again.
 
 Games are a mix of 1 vs 1 (3 and 4 factions each), 3, 4 and 5 players. 5-player games count half.
 
