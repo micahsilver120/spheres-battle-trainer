@@ -22,7 +22,7 @@ Work goes top to bottom. Each item is committed on its own.
 - [x] Edge connectors: A is one sea zone (half circle on each edge); B and C are lanes around the board
 - [x] Confirmed: the "3 + oil" Urals territory touches Ukraine and Turkey
 - [x] Original board: Black Sea and Caspian Sea are open water; Ukraine–Turkey only by strait
-- [ ] Your review of both boards (names, values, oil, compass, capitals, links) and my fixes. Original board fixes so far: islands, UK, Japan, Taiwan, Chile, Philippines, sea links, Central Europe between Germany and Italy. Must finish before neural network training
+- [x] Board review of the original board, finished 2026-12-12 (islands, UK, Japan, Taiwan, Chile, Philippines, sea links, Central Europe, Sumatra, India–Western China, Central Asia, Persian Gulf, France/Italy/Iberia, Korea, Manchuria, Mongolia neutral, Iraq–Turkey, Bengal, Alaska/Canada, Great Lakes, Congo, India and Myanmar shapes). The updated board is still a test option.
 
 ## Playable game in the app
 
