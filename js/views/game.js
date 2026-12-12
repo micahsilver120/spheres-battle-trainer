@@ -1215,7 +1215,7 @@ export function createGameView(root) {
       ${noSphere ? `<p class="fine">No sphere yet: ${noSphere}</p>` : ''}
       <div class="tk-title tk-blue">Oil production</div>
       <div class="tk-oilrow">${oil}</div>
-      <p class="fine">Units each mobilization = production units + start cards + spheres. Turn cards each round = 2 + oil fields.</p>
+      <p class="fine">Units each mobilization = production units + start cards + spheres. Turn cards each round = 2 + oil fields (up to 7). Production counts up to 49 (17 units); spheres and capitals have no limit, for units or for winning.</p>
     </details>`;
   }
 

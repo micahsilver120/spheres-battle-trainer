@@ -111,3 +111,15 @@ test('a game can use the updated board', () => {
   assert.equal(caps.length, 20);
   for (const id of Object.keys(g.spaces)) assert.ok(caps.includes(id));
 });
+
+test('oil: at most 7 extra turn cards, however many oil fields a faction holds', async () => {
+  const { buildTurnDeck } = await import('../js/engine/game.js');
+  const B = getBoard('original');
+  const oil = [...B.SPACES.values()].filter((s) => s.kind === 'land' && s.oil).map((s) => s.id);
+  assert.ok(oil.length > 7, 'the board has more than 7 oil fields');
+  const s = newGame({ players: [0, 1], seed: 1 });
+  s.round = 2;
+  for (const id of oil) s.spaces[id] = { owner: 0, units: 1 };
+  const deck = buildTurnDeck(s) || s.deck;
+  assert.equal(deck.filter((f) => f === 0).length, 2 + 7);
+});

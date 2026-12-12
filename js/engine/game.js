@@ -9,6 +9,8 @@ export const FACTION_NAMES = ['White', 'Green', 'Purple', 'Black', 'Blue', 'Brow
 export const START_UNITS = 3;
 export const BASE_TURN_CARDS = 2;
 export const PRODUCTION_CAP = 49;
+// Each faction has 7 bonus turn cards: oil fields beyond 7 add no more (rulebook, progress chart).
+export const OIL_CAP = 7;
 
 export const cloneState = (s) => structuredClone(s);
 
@@ -196,7 +198,7 @@ export function buildTurnDeck(state) {
   const deck = [];
   state.factions.forEach((_, f) => {
     if (!isAlive(state, f)) return;
-    const cards = BASE_TURN_CARDS + (state.round === 1 ? 0 : oilOf(state, f).length);
+    const cards = BASE_TURN_CARDS + (state.round === 1 ? 0 : Math.min(oilOf(state, f).length, OIL_CAP));
     for (let i = 0; i < cards; i++) deck.push(f);
   });
   state.deck = shuffle(state, deck);
