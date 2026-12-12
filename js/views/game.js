@@ -740,7 +740,7 @@ export function createGameView(root) {
     const others = Array.from({ length: g.players }, (_, p) => p).filter((p) => p !== d.player);
     const need = Math.min(others.length, d.drawn.length - 2);
     const givenIds = Object.values(dealPick.give);
-    const keepRow = `<div class="choicelist">${d.drawn.map((c) => `<button class="btn btn-small${dealPick.keep.includes(c.id) ? ' on' : ''}" data-act="deal-keep" data-v="${c.id}">${label(c.id)}</button>`).join('')}</div>`;
+    const keepRow = `<div class="opt-cards">${d.drawn.map((c) => `<div class="opt-card"><button class="btn btn-small${dealPick.keep.includes(c.id) ? ' on' : ''}" data-act="deal-keep" data-v="${c.id}">${label(c.id)}</button><span class="fine">${esc(CARD_TYPES[c.kind].text)}</span></div>`).join('')}</div>`;
     let giveRows = '';
     if (dealPick.keep.length === 2) {
       const rest = d.drawn.filter((c) => !dealPick.keep.includes(c.id));
@@ -755,6 +755,46 @@ export function createGameView(root) {
       <p class="fine">Keep 2 (${dealPick.keep.length} of 2 chosen):</p>${keepRow}${giveRows}
       ${d.drawn.length - 2 > need ? '<p class="fine">Cards nobody else gets go to your hand too.</p>' : ''}
       <div class="actions"><button class="btn btn-primary" data-act="deal-done" ${ready ? '' : 'disabled'}>Deal the cards</button></div></div>`;
+  }
+
+  // A battle someone else is fighting (online): where, how many, and every roll.
+  function watchBattlePanel(g) {
+    const b = g.battle;
+    const S = B().SPACES;
+    const def = unitsOn(g, b.to);
+    const mine = [playerOf(g, b.attacker), playerOf(g, b.defender)].includes(online?.seat);
+    const dice = b.pending ? diceView({ ...b.pending, ...roundResult(b) }) : b.last ? diceView(b.last) : '<p class="fine">Waiting for the first roll…</p>';
+    return `<div class="panel"><div class="mp-title">Battle for ${esc(S.get(b.to).name)}</div>
+      <p>${facName(g, b.attacker)} attacks from <b>${esc(S.get(b.from).name)}</b> into <b>${esc(S.get(b.to).name)}</b> (${facName(g, b.defender)})${playerOf(g, b.defender) === online?.seat ? ', yours' : ''}.</p>
+      <p class="fine">${b.situation} · round ${b.rounds + (b.pending ? 1 : 0)}${b.pending ? ' · rolled, losses not applied yet' : ''}</p>
+      <div class="counts"><span><span class="dot att"></span>Attackers <b>${b.att}</b></span><span><span class="dot def"></span>Defenders <b>${def}</b></span></div>
+      ${dice}${b.pending ? forcesChooser(g, { ...b.pending, ...roundResult(b) }) : ''}
+      ${mine || g.cards.hands[online?.seat]?.length ? '<p class="fine">You can play battle cards from your hand below when they apply.</p>' : ''}${onlineBar()}</div>`;
+  }
+
+  // Every card played this round (and cards discarded for a unit or an extra die), newest first.
+  function cardsSeenPanel(g) {
+    const cs = g.cardsSeen;
+    if (!cs || cs.round !== g.round || !cs.list.length) return '';
+    const items = cs.list.slice(-8).reverse().map((r) => {
+      const card = esc(CARD_TYPES[r.kind].name);
+      const what = r.use === 'unit' ? `discarded ${card} for +1 unit` : r.use === 'desperate' ? `discarded ${card} for an extra special die`
+        : `played <b>${card}</b>${r.cancelled ? ' <span class="fine">(cancelled by Intercept)</span>' : ''}`;
+      return `<li>${pName(g, r.player)} ${what}${r.faction != null ? ` <span class="fine">for</span> ${facName(g, r.faction)}` : ''}</li>`;
+    }).join('');
+    return `<div class="panel"><div class="mp-title">Cards played this round</div><ul class="seen-cards">${items}</ul></div>`;
+  }
+
+  // The battle that just ended this turn, for everyone to see.
+  function lastBattlePanel(g) {
+    const lb = g.lastBattle;
+    if (!lb || g.phase === 'battle' || lb.round !== g.round || lb.drawn !== g.drawn) return '';
+    const S = B().SPACES;
+    const result = lb.taken ? `<b>${esc(S.get(lb.to).name)} taken</b>` : `<b>${esc(S.get(lb.to).name)} held</b>`;
+    return `<div class="panel"><div class="mp-title">Last battle</div>
+      <p>${facName(g, lb.attacker)} from ${esc(S.get(lb.from).name)} into ${esc(S.get(lb.to).name)} (${facName(g, lb.defender)}): ${result}.</p>
+      <p class="fine">${lb.rounds} round${lb.rounds === 1 ? '' : 's'} · attackers ${lb.startAtt} → ${lb.attLeft} · defenders ${lb.startDef} → ${lb.taken ? 0 : lb.defLeft}</p>
+      ${lb.last ? diceView(lb.last) : ''}</div>`;
   }
 
   function battlePanel() {
@@ -916,7 +956,8 @@ export function createGameView(root) {
         else if (fld.type === 'cards') val = v.map((id) => esc(fld.options.find((o) => o.value === id)?.label)).join(', ') || '—';
         else val = esc(String(fld.options?.find((o) => o.value === v)?.label ?? v));
       }
-      return `<div class="row"><span>${esc(fld.label)}</span><b>${val}</b></div>`;
+      const desc = fld.type === 'choice' && v !== undefined ? fld.options?.find((o) => o.value === v)?.desc : null;
+      return `<div class="row"><span>${esc(fld.label)}</span><b>${val}</b></div>${desc ? `<p class="fine">${esc(desc)}</p>` : ''}`;
     }).join('');
     let input = '';
     if (cur) {
@@ -926,11 +967,16 @@ export function createGameView(root) {
       else if (cur.type === 'spaces') {
         const n = (cardPlay.params[cur.key] || []).length;
         input = `<p>Tap ${cur.min}–${cur.max} highlighted spaces.</p>${n >= cur.min ? `<button class="btn" data-act="cp-done" data-key="${cur.key}">Done</button>` : ''}`;
+      } else if (cur.type === 'choice' && cur.options.some((o) => o.desc)) {
+        input = `<div class="opt-cards">${cur.options.map((o) => `<div class="opt-card"><button class="btn btn-small" data-act="cp-choose" data-key="${cur.key}" data-v="${esc(String(o.value))}">${esc(o.label)}</button><span class="fine">${esc(o.desc)}</span></div>`).join('')}</div>`;
       } else if (cur.type === 'choice') {
         input = `<div class="choicelist">${cur.options.map((o) => `<button class="btn btn-small" data-act="cp-choose" data-key="${cur.key}" data-v="${esc(String(o.value))}">${esc(o.label)}</button>`).join('')}</div>`;
       } else if (cur.type === 'cards') {
         const sel = cardPlay.params[cur.key] || [];
-        input = `<div class="choicelist">${cur.options.map((o) => `<button class="btn btn-small${sel.includes(o.value) ? ' on' : ''}" data-act="cp-card" data-key="${cur.key}" data-v="${o.value}">${esc(o.label)}</button>`).join('')}</div>
+        input = `<div class="${cur.options.some((o) => o.desc) ? 'opt-cards' : 'choicelist'}">${cur.options.map((o) => {
+          const btn = `<button class="btn btn-small${sel.includes(o.value) ? ' on' : ''}" data-act="cp-card" data-key="${cur.key}" data-v="${o.value}">${esc(o.label)}</button>`;
+          return o.desc ? `<div class="opt-card">${btn}<span class="fine">${esc(o.desc)}</span></div>` : btn;
+        }).join('')}</div>
           ${sel.length === cur.count ? `<button class="btn" data-act="cp-done" data-key="${cur.key}">Done</button>` : `<p class="fine">${sel.length} of ${cur.count} chosen</p>`}`;
       } else if (cur.type === 'number') {
         input = `<div class="seg seg-small">${Array.from({ length: cur.max - cur.min + 1 }, (_, i) => cur.min + i).map((n) => `<button data-act="cp-choose" data-key="${cur.key}" data-v="${n}" data-num="1">${n}</button>`).join('')}</div>`;
@@ -1038,16 +1084,12 @@ export function createGameView(root) {
     if (g.phase === 'over') { finishGame(); return overPanel(); }
     if (awaitingDraw(g)) return drawPanel();
     const f = currentFaction(g);
-    if (g.phase !== 'battle' && f !== null && isAI(playerOf(g, f))) return aiPanel(g, f);
+    if (g.phase !== 'battle' && f !== null && isAI(playerOf(g, f))) return aiPanel(g, f) + lastBattlePanel(g);
     if (online && g.phase !== 'battle' && f !== null && playerOf(g, f) !== online.seat) {
-      return `<div class="panel"><p>Waiting for <b>${pName(g, playerOf(g, f))}</b> (${facName(g, f)})…</p>${onlineBar()}</div>`;
+      return `<div class="panel"><p>Waiting for <b>${pName(g, playerOf(g, f))}</b> (${facName(g, f)})…</p>${onlineBar()}</div>${lastBattlePanel(g)}`;
     }
-    if (online && g.phase === 'battle' && playerOf(g, g.battle.attacker) !== online.seat && !isAI(playerOf(g, g.battle.attacker))) {
-      const b = g.battle;
-      return `<div class="panel"><p>${facName(g, b.attacker)} attacks ${esc(B().SPACES.get(b.to).name)}${playerOf(g, b.defender) === online.seat ? ' (yours)' : ''}.</p>
-        ${b.last ? diceView(b.last) : ''}<p class="fine">You can play battle cards from your hand below when they apply.</p></div>`;
-    }
-    return { actions: actionsPanel, battle: battlePanel, mobilize: mobilizePanel }[g.phase]();
+    if (online && g.phase === 'battle' && playerOf(g, g.battle.attacker) !== online.seat && !isAI(playerOf(g, g.battle.attacker))) return watchBattlePanel(g);
+    return { actions: actionsPanel, battle: battlePanel, mobilize: mobilizePanel }[g.phase]() + lastBattlePanel(g);
   }
 
   // ----- render --------------------------------------------------------------------
@@ -1065,6 +1107,7 @@ export function createGameView(root) {
         ${error ? `<div class="panel error">${esc(error)}</div>` : ''}${onlineError ? `<div class="panel error">${esc(onlineError)}</div>` : ''}
         ${cardPlay ? cardPlayPanel() : ''}
         ${mainPanel(g)}
+        ${cardsSeenPanel(g)}
         ${handsPanel()}${G.info?.scores === false ? '' : trackerPanel() + scorePanel()}${G.info?.log === false ? '' : logPanel()}
         <div class="map-tools"><button class="link" data-act="new">Abandon this game and start a new one</button></div>`;
     } else side = G.draft ? draftPanel() : online ? lobbyPanel() : setupPanel();

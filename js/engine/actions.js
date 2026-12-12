@@ -444,6 +444,12 @@ export function winBattle(state, survivors) {
 
 export function finishBattle(state) {
   const b = state.battle;
+  // Kept so every player can see how the battle went after it ends.
+  state.lastBattle = {
+    from: b.from, to: b.to, attacker: b.attacker, defender: b.defender, situation: b.situation,
+    rounds: b.rounds, startAtt: b.startAtt, startDef: b.startDef, attLeft: b.att, defLeft: unitsOn(state, b.to),
+    taken: ownerOf(state, b.to) === b.attacker, last: b.last, round: state.round, drawn: state.drawn,
+  };
   if (unitsOn(state, b.from) === 0) delete state.spaces[b.from];
   state.battle = null;
   state.phase = 'actions';

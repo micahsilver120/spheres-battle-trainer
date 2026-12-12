@@ -245,3 +245,18 @@ test('only dealt start-location cards count: taking an unchosen capital gives no
   assert.deepEqual(startCardsOf(g, 0).sort(), ['seus', 'wrus']);
   assert.deepEqual(startCardsOf(g, 1), []);
 });
+
+test('a whole battle is one action, however many rounds are rolled; the result is kept for everyone', async () => {
+  const { newGame, applyAction, newTurn } = await import('../js/engine/index.js');
+  const g = newGame({ players: [0, 1], seed: 4, starts: ['wrus', 'bra'] });
+  g.spaces = { fra: { owner: 0, units: 20 }, ger: { owner: 1, units: 15 } };
+  g.cardHolder = {}; g.deck = []; g.turn = newTurn(0);
+  applyAction(g, { type: 'attack', from: 'fra', to: 'ger' });
+  assert.equal(g.turn.used, 1);
+  for (let i = 0; i < 3 && g.phase === 'battle' && !g.battle.won; i++) applyAction(g, { type: 'round' });
+  assert.equal(g.turn.used, 1, 'rounds cost nothing extra');
+  if (g.phase === 'battle' && !g.battle.won) applyAction(g, { type: 'stop' });
+  assert.equal(g.lastBattle.from, 'fra');
+  assert.equal(g.lastBattle.to, 'ger');
+  assert.ok(g.lastBattle.rounds >= 1 && g.lastBattle.last);
+});

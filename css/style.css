@@ -382,3 +382,8 @@ main:has(#view-game:not([hidden])) { max-width: none; padding: 8px 8px 0; }
 .seat-list li { margin: 4px 0; }
 
 .sd-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 10px; }
+.opt-cards { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+.opt-card { display: flex; align-items: baseline; gap: 10px; }
+.opt-card .btn { flex: none; min-width: 120px; }
+.seen-cards { margin: 4px 0 0; padding-left: 18px; }
+.seen-cards li { margin: 3px 0; }
