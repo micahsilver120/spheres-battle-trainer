@@ -197,7 +197,7 @@ export function createGameView(root) {
   }
 
   function mayAct(a, el) {
-    if (!online || a.startsWith('online-') || ['zoom', 'export-games', 'hide-hand', 'ai-speed', 'save-game'].includes(a)) return true;
+    if (!online || a.startsWith('online-') || ['zoom', 'export-games', 'hide-hand', 'ai-speed', 'save-game', 'new', 'abandon'].includes(a)) return true; // stepping out is always yours
     const me = online.seat;
     const g = G.g;
     if (a === 'view-hand') return Number(el.dataset.p) === me;
