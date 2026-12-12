@@ -89,7 +89,7 @@ export function createGameView(root) {
 
   // ----- online rooms -------------------------------------------------------------
   // The parts of G every device shares. View settings (zoom, AI speed) stay per device.
-  const SHARED = ['colors', 'info', 'draft', 'g', 'types', 'levels', 'rec', 'humanWindow', 'passes'];
+  const SHARED = ['colors', 'info', 'draft', 'g', 'types', 'levels', 'rec', 'humanWindow', 'passes', 'ready'];
   let online = null; // { t, code, room, seat, v, chain, unsub }
   let localG = null; // this device's own game, kept while in a room
   let localT = null;
@@ -204,7 +204,7 @@ export function createGameView(root) {
     if (a === 'play-card' || a === 'discard') return true; // from my own hand; the rules check the timing
     if (a.startsWith('cp-') || a === 'cancel-target') return cardPlay?.player === me || controller() === me;
     if (a === 'resolve-card' || a === 'mob-continue') return true;
-    if (a === 'sf-split') return Number(el.dataset.p) === me;
+    if (a === 'sf-split' || a === 'round-ready') return Number(el.dataset.p) === me;
     if (g?.phase === 'battle' && ['let-roll', 'resolve'].includes(a) && isAI(playerOf(g, g.battle.attacker))) return playerOf(g, g.battle.defender) === me;
     const c = controller();
     return c === me || c === 'any' || (c === 'host' && isHostMe());
@@ -781,6 +781,26 @@ export function createGameView(root) {
       <div class="actions"><button class="btn btn-primary" data-act="deal-done" ${ready ? '' : 'disabled'}>Deal the cards</button></div></div>`;
   }
 
+  // A rolled round waits until each person in the battle says they're done playing cards.
+  // A card played changes the key, so everyone gets to answer it.
+  const roundKey = (g) => `${battleKey(g)}|${g.battle.rounds}|${JSON.stringify(g.battle.pending).length}`;
+  function confirmers(g) {
+    const b = g.battle;
+    return [...new Set([playerOf(g, b.attacker), playerOf(g, b.defender)])].filter((p) => !isAI(p));
+  }
+  const readyList = (g) => (G.ready?.key === roundKey(g) ? G.ready.players : []);
+  function readyRow(g) {
+    const who = confirmers(g);
+    const done = readyList(g);
+    if (!who.length) return '';
+    const items = who.map((p) => {
+      if (done.includes(p)) return `<span class="fine">✓ ${pName(g, p)} is done</span>`;
+      if (online && p !== online.seat) return `<span class="fine">Waiting for ${pName(g, p)}…</span>`;
+      return `<button class="btn btn-primary" data-act="round-ready" data-p="${p}">${who.length > 1 ? `${pName(g, p)}: done, apply losses` : 'Apply losses'}</button>`;
+    }).join(' ');
+    return `${who.length > 1 ? '<p class="fine">Both sides confirm before the losses are applied.</p>' : ''}<div class="actions">${items}</div>`;
+  }
+
   // A battle someone else is fighting (online): where, how many, and every roll.
   function watchBattlePanel(g) {
     const b = g.battle;
@@ -792,7 +812,7 @@ export function createGameView(root) {
       <p>${facName(g, b.attacker)} attacks from <b>${esc(S.get(b.from).name)}</b> into <b>${esc(S.get(b.to).name)}</b> (${facName(g, b.defender)})${playerOf(g, b.defender) === online?.seat ? ', yours' : ''}.</p>
       <p class="fine">${b.situation} · round ${b.rounds + (b.pending ? 1 : 0)}${b.pending ? ' · rolled, losses not applied yet' : ''}</p>
       <div class="counts"><span><span class="dot att"></span>Attackers <b>${b.att}</b></span><span><span class="dot def"></span>Defenders <b>${def}</b></span></div>
-      ${dice}${b.pending ? forcesChooser(g, { ...b.pending, ...roundResult(b) }) : ''}
+      ${dice}${b.pending ? forcesChooser(g, { ...b.pending, ...roundResult(b) }) + (confirmers(g).includes(online?.seat) ? readyRow(g) : '') : ''}
       ${mine || g.cards.hands[online?.seat]?.length ? '<p class="fine">You can play battle cards from your hand below when they apply.</p>' : ''}${onlineBar()}</div>`;
   }
 
@@ -861,7 +881,7 @@ export function createGameView(root) {
         ${diceView(r)}
         ${forcesChooser(g, r)}
         <p class="fine">Both sides may now play battle cards (Sniper, Heavy Armor, Elite Unit, Combat Copter, Special Forces) or discard any card for an extra special die, from their hand below.</p>
-        ${attAI && !defHuman ? '<p class="fine">AI battle…</p>' : `<div class="actions"><button class="btn btn-primary" data-act="resolve">Apply losses</button></div>`}</div>`;
+        ${attAI && !defHuman ? '<p class="fine">AI battle…</p>' : readyRow(g)}</div>`;
     }
     if (attAI) {
       const waiting = defHuman && g.cards.hands[playerOf(g, b.defender)].length && b.rounds === 0 && G.humanWindow !== battleKey(g);
@@ -883,10 +903,10 @@ export function createGameView(root) {
       ${defHuman && !online ? diceRow('Defender dice', 'def', r.maxDefDice, defDice && Math.min(defDice, r.maxDefDice)) : ''}
       <div class="actions">
         <button class="btn btn-primary" data-act="roll">Roll</button>
-        <button class="btn" data-act="roll-all">Roll to the end</button>
+        ${defHuman ? '' : '<button class="btn" data-act="roll-all">Roll to the end</button>'}
         <button class="btn" data-act="stop">Stop attack</button>
       </div>
-      <p class="fine">Roll to the end skips the card windows between rounds.</p></div>`;
+      ${defHuman ? '' : '<p class="fine">Roll to the end skips the card windows between rounds.</p>'}</div>`;
   }
 
   // Start of mobilization: Arms Race can only be played before anyone places, so wait for the people.
@@ -1431,6 +1451,12 @@ export function createGameView(root) {
         break;
       }
       case 'resolve': act({ type: 'resolve' }); amount = null; break;
+      case 'round-ready': {
+        if (!g.battle?.pending) break;
+        const players = [...new Set([...readyList(g), Number(el.dataset.p)])];
+        if (confirmers(g).every((p) => players.includes(p))) { G.ready = null; act({ type: 'resolve' }); amount = null; } else { G.ready = { key: roundKey(g), players }; persist(); }
+        break;
+      }
       case 'roll-all':
         while (g.phase === 'battle' && !g.battle.won && !g.stack.length) {
           if (!act({ type: 'round' })) break;
