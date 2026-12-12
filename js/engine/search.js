@@ -10,6 +10,7 @@ import { ownerOf, unitsOn, playerOf, mobilizingFaction, territoriesOf } from './
 import { playerPlaces } from './score.js';
 import { legalActions, applyAction, activeFaction, movable, canAct } from './actions.js';
 import { aiAction, spaceValue, placementScore } from './ai.js';
+import { netValue } from './nn.js';
 
 export const LEVELS = {
   // Strength = simulated games per decision (same on every device). 'rules' is the plain
@@ -18,6 +19,9 @@ export const LEVELS = {
   low: { label: 'Easy', playouts: 20, ms: 300 },
   medium: { label: 'Medium', playouts: 80, ms: 1200 },
   high: { label: 'Hard', playouts: 320, ms: 4000 },
+  // Neural: each simulated game is played only `depth` steps ahead, then the value network
+  // (nn.js, loaded with setValueNet) says who is winning. Used by the training tools for now.
+  nn: { label: 'Neural', playouts: 160, depth: 40, ms: 2000 },
 };
 
 const solvers = new Map();
@@ -61,13 +65,18 @@ function guessWorld(state, player, rand) {
 
 const everyone = () => true;
 
-/** Play to the end with the rule AI on every side. Returns `player`'s result (see outcome). */
-export function playout(s, player) {
+/**
+ * Play on with the rule AI on every side, to the end or for `depth` steps and then ask the
+ * value network. Returns `player`'s result (see outcome).
+ */
+export function playout(s, player, depth = Infinity) {
   // Nobody reads the errors of a simulated game, and stack traces are costly.
   const limit = Error.stackTraceLimit;
   Error.stackTraceLimit = 0;
   try {
     for (let i = 0; i < 20000 && s.phase !== 'over'; i++) {
+      // Stop between turns or placements, never mid-battle: the network judges settled positions.
+      if (i >= depth && !s.stack.length && s.phase !== 'battle') return netValue(s, player);
       if (s.phase === 'actions' && !s.turn && !s.stack.length) { activeFaction(s); continue; }
       const a = aiAction(s, everyone);
       if (!a) break;
@@ -171,7 +180,7 @@ export function searchAction(state, isAI, budget = LEVELS.medium, seed = state.r
   const one = (arm) => {
     const s = guessWorld(state, d.player, rand);
     applyAction(s, arm.a);
-    arm.sum += playout(s, d.player);
+    arm.sum += playout(s, d.player, budget.depth);
     arm.n++;
   };
   // Successive halving: give every option the same games, drop the worse half, repeat.
@@ -203,5 +212,5 @@ export function mixedAction(state, isAI, levelOf, useTime = false) {
   const level = p === null ? 'rules' : levelOf(p) || 'rules';
   if (level === 'rules' || !LEVELS[level]?.playouts) return aiAction(state, isAI);
   const L = LEVELS[level];
-  return searchAction(state, isAI, useTime ? { ms: L.ms } : { playouts: L.playouts });
+  return searchAction(state, isAI, { ...(useTime ? { ms: L.ms } : { playouts: L.playouts }), depth: L.depth });
 }
