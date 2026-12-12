@@ -1,3 +1,3 @@
 // Elo rating of each AI level, Easy = 1000 (the chess scale: +120 wins 2 games in 3).
-// Targets until `node tools/tournament.mjs` measures them; it rewrites this file.
-export const LEVEL_RATINGS = { measured: false, games: 0, rules: null, low: 1000, medium: 1120, high: 1240 };
+// Plackett-Luce ratings (every finishing place) measured by tools/tournament.mjs from 350 games; it rewrites this file.
+export const LEVEL_RATINGS = {"measured":true,"games":350,"rules":902,"low":1000,"medium":1122,"high":1198};
