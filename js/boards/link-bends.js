@@ -81,9 +81,13 @@ export const LINK_BENDS = {
       "x": 502,
       "y": 545
     },
+    "arab|bengal": {
+      "x": 812,
+      "y": 347
+    },
     "bengal|scs": {
-      "x": 895,
-      "y": 334
+      "x": 886,
+      "y": 379
     },
     "eind|saus": {
       "x": 851,
