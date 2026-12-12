@@ -9,7 +9,7 @@ import {
   newGame, cloneState, activeFaction, legalActions, applyAction, movable, unitsOn, ownerOf,
   standings, summary, mobilizationCount, factionsPerPlayer, roundsFor, canAct, playerOf, handSize,
   factionName, playerName, cardOptions, cardFactions, cardFields, checkCard, discardOptions,
-  roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf,
+  roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf, playerPlaces,
 } from '../engine/index.js';
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
 import { recordGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, getOrCreateProfile, db as profileDb, saveDb } from '../profiles.js';
@@ -197,7 +197,7 @@ export function createGameView(root) {
   }
 
   function mayAct(a, el) {
-    if (!online || a.startsWith('online-') || ['zoom', 'export-games', 'hide-hand', 'ai-speed'].includes(a)) return true;
+    if (!online || a.startsWith('online-') || ['zoom', 'export-games', 'hide-hand', 'ai-speed', 'save-game'].includes(a)) return true;
     const me = online.seat;
     const g = G.g;
     if (a === 'view-hand') return Number(el.dataset.p) === me;
@@ -255,6 +255,7 @@ export function createGameView(root) {
     return `<details class="infoset" open><summary>Play online</summary>${account}${rooms}${onlineError ? `<p class="error">${esc(onlineError)}</p>` : ''}</details>${myRoomsPanel()}`;
   }
   let joinCode = '';
+  let loadError = '';
 
   async function hostRoom() {
     const t = transport();
@@ -385,6 +386,10 @@ export function createGameView(root) {
         <div class="actions"><button class="btn btn-primary" data-act="deal">Deal start cards</button></div>
         ${ratingsPanel()}
         ${onlineSetup()}
+        <details class="infoset"${loadError ? ' open' : ''}><summary>Load a saved game</summary>
+          <p class="fine">Pick a file made with "Save this game to a file" (from a local or an online game). It carries on here as a local game on this device, from exactly where it was saved. People stay people (pass the device); AI seats stay AI. Loaded games are not rated.</p>
+          <input type="file" accept=".json,application/json" data-act="load-game" aria-label="Saved game file">
+          ${loadError ? `<p class="error">${esc(loadError)}</p>` : ''}</details>
       </div>`;
   }
 
@@ -982,9 +987,46 @@ export function createGameView(root) {
   }
 
   // Save the finished game once (ratings, full move list).
+  // ----- game files: save the game in progress, load it later as a local game ----------
+  const GAME_FILE = 'spheres-game';
+  function saveGameFile() {
+    const data = {
+      format: GAME_FILE, version: 1, saved: new Date().toISOString(), from: online ? `online room ${online.code}` : 'this device',
+      game: { colors: G.colors, info: G.info, draft: G.draft, g: G.g, types: G.types, levels: G.levels, names: G.draft?.names || null },
+    };
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+    const g = G.g;
+    a.download = `spheres-game-${online ? online.code : 'local'}-${g ? `round${g.round}` : 'draft'}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function loadGameFile(text) {
+    let data;
+    try { data = JSON.parse(text); } catch { throw new Error('That file is not a saved game.'); }
+    const gm = data?.game;
+    if (data?.format !== GAME_FILE || !gm || !(gm.g || gm.draft)) throw new Error('That file is not a saved game from this site.');
+    if (gm.g && (!gm.g.factions || !gm.g.board)) throw new Error('The saved game is incomplete.');
+    clearTimeout(aiTimer); aiTimer = null;
+    Object.assign(G, {
+      g: gm.g || null, draft: gm.draft || null, colors: gm.colors, info: gm.info || infoDefaults(), types: gm.types, levels: gm.levels,
+      rec: null, result: null, imported: true, humanWindow: null, passes: null, ready: null,
+    });
+    G.setup = { ...G.setup, board: (gm.g || gm.draft).board, players: (gm.types || []).length || G.setup.players };
+    thinking = null; undo = []; resetSelection(); cardPlay = null; dealPick = null; viewer = null; error = '';
+    persist();
+  }
+
   function finishGame() {
     const g = G.g;
     if (!g || g.phase !== 'over' || G.result) return;
+    if (G.imported && !online) {
+      // A game loaded from a file isn't rated (it may also finish online and be rated there).
+      const { place } = playerPlaces(g);
+      G.result = Array.from({ length: g.players }, (_, p) => ({ player: p, name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? (G.levels?.[p] || 'medium') : null, place: place[p], before: null, after: null }));
+      persist();
+      return;
+    }
     const seats = Array.from({ length: g.players }, (_, p) => ({
       name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? (G.levels?.[p] || 'medium') : null,
     }));
@@ -1001,7 +1043,7 @@ export function createGameView(root) {
     const untracked = (G.result || []).some((r) => r.type === 'human' && r.after == null);
     return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(g.winner.summary)}</b>${g.bonusRound ? ` after ${g.bonusRound} bonus round${g.bonusRound === 1 ? '' : 's'}` : ''}</p>
       ${rows ? `<table class="result-table"><tr><th>Place</th><th>Player</th><th class="num">Rating</th></tr>${rows}</table>` : ''}
-      ${untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
+      ${G.imported && !online ? '<p class="fine">This game was loaded from a file, so it is not rated.</p>' : untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
       <p class="fine">This game is saved on this device${G.result ? '' : ' (saving…)'}${currentUser() ? ' and backed up to your account' : ''}.</p>
       <div class="actions">${online ? '<button class="btn btn-primary" data-act="online-leave">Leave the room</button>' : '<button class="btn btn-primary" data-act="new">New game</button>'}</div></div>`;
   }
@@ -1181,8 +1223,9 @@ export function createGameView(root) {
         ${cardsSeenPanel(g)}
         ${handsPanel()}${G.info?.scores === false ? '' : trackerPanel() + scorePanel()}${G.info?.log === false ? '' : logPanel()}
         ${online ? '' : myRoomsPanel()}
+        <div class="map-tools"><button class="link" data-act="save-game">Save this game to a file</button><span class="fine"> (load it later as a local game from the New game screen)</span></div>
         <div class="map-tools"><button class="link" data-act="new">${online ? `Step out of this online game (it stays saved; come back with code ${online.code})` : 'Abandon this game and start a new one'}</button></div>`;
-    } else side = G.draft ? draftPanel() + (online ? '' : myRoomsPanel()) : online ? lobbyPanel() : setupPanel();
+    } else side = G.draft ? draftPanel() + (online ? '' : myRoomsPanel()) + '<div class="map-tools"><button class="link" data-act="save-game">Save this game to a file</button></div>' : online ? lobbyPanel() : setupPanel();
 
     const sp = (id) => (g ? g.spaces[id] : null);
     const arrow = g?.phase === 'battle' ? { from: g.battle.from, to: g.battle.to } : (from && target ? { from, to: target } : null);
@@ -1380,6 +1423,7 @@ export function createGameView(root) {
         joinByCode(code).catch((err) => { onlineError = err.message; if (/No game/.test(err.message)) forgetRoom(code); render(); });
         return;
       }
+      case 'save-game': saveGameFile(); return;
       case 'export-games': {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }));
@@ -1531,6 +1575,13 @@ export function createGameView(root) {
     if (a === 'setup-board') { G.setup.board = e.target.value; persist(); render(); }
     if (a === 'setup-level') { const l = G.setup.levels || []; l[Number(e.target.dataset.p)] = e.target.value; G.setup.levels = l; persist(); }
     if (a === 'amt-set') { amount = parseInt(e.target.value, 10) || 0; render(); }
+  });
+  root.addEventListener('change', (e) => {
+    if (e.target.dataset?.act !== 'load-game') return;
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (G.g && G.g.phase !== 'over' && !confirm('Replace the game on this device with the saved one?')) return;
+    file.text().then((text) => { loadGameFile(text); loadError = ''; }).catch((err) => { loadError = err.message; }).finally(() => render());
   });
   root.addEventListener('input', (e) => {
     if (e.target.dataset.act === 'online-code') joinCode = cleanCode(e.target.value);
