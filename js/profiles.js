@@ -74,6 +74,7 @@ export function recordGame(g, seats, rec, id) {
     profileId: people[p]?.id || null,
     before: people[p] ? toElo(before[p]) : null,
     after: people[p] ? toElo(after[p]) : null,
+    ratingBefore: people[p] ? { ...people[p].rating } : null, // to take the game back out (excludeGame)
   }));
   people.forEach((pr, p) => { if (pr) pr.rating = { ...after[p], games: (pr.rating.games || 0) + 1 }; });
   db.games.push({
@@ -100,6 +101,24 @@ export function exportJson() {
   return JSON.stringify(db, null, 1);
 }
 
+/**
+ * Leave a finished game out of the ratings: each person's rating goes back to what it was before
+ * it (only if it's still their latest game). The record stays, marked excluded, for replays and training.
+ */
+export function excludeGame(id) {
+  const gm = db.games.find((x) => x.id === id);
+  if (!gm || gm.excluded) return false;
+  for (const s of gm.seats) {
+    const pr = s.profileId && db.profiles[s.profileId];
+    if (!pr || !s.ratingBefore) continue;
+    const later = db.games.some((x) => x !== gm && !x.excluded && x.date > gm.date && x.seats.some((t) => t.profileId === pr.id));
+    if (!later) pr.rating = { ...s.ratingBefore };
+  }
+  gm.excluded = true;
+  saveDb();
+  return true;
+}
+
 /** People's profiles, best first. */
 export function leaderboard() {
   return Object.values(db.profiles).sort((a, b) => eloOf(b) - eloOf(a));
@@ -109,6 +128,7 @@ export function leaderboard() {
 export function recordVsAI(profileId) {
   const out = {};
   for (const gm of db.games) {
+    if (gm.excluded) continue;
     const me = gm.seats.find((s) => s.profileId === profileId);
     if (!me) continue;
     for (const s of gm.seats) {

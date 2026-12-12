@@ -12,7 +12,7 @@ import {
   roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf, playerPlaces,
 } from '../engine/index.js';
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
-import { recordGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, getOrCreateProfile, db as profileDb, saveDb } from '../profiles.js';
+import { recordGame, excludeGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, getOrCreateProfile, db as profileDb, saveDb } from '../profiles.js';
 import { createRoom, joinRoom, pushGame, leaveRoom, roomFull, cleanCode, localTransport } from '../online/rooms.js';
 import { cloudConfigured, initCloud, onUser, currentUser, signIn, signOut, syncToCloud, cloudRating, firestoreTransport } from '../online/cloud.js';
 import { boardSvg } from './board-svg.js';
@@ -487,7 +487,7 @@ export function createGameView(root) {
       G.types = d.types || d.names.map(() => 'human');
       G.levels = d.levels || d.names.map(() => 'medium');
       G.draft = null;
-      G.unrated = false;
+      G.excluded = false; G.gameId = null;
       undo = []; redo = [];
       resetSelection();
     }
@@ -1047,7 +1047,7 @@ export function createGameView(root) {
     clearTimeout(aiTimer); aiTimer = null;
     Object.assign(G, {
       g: gm.g || null, draft: gm.draft || null, colors: gm.colors, info: gm.info || infoDefaults(), types: gm.types, levels: gm.levels,
-      rec: null, result: null, imported: true, humanWindow: null, passes: null, ready: null,
+      rec: null, result: null, imported: true, excluded: false, gameId: null, humanWindow: null, passes: null, ready: null,
     });
     G.setup = { ...G.setup, board: (gm.g || gm.draft).board, players: (gm.types || []).length || G.setup.players };
     thinking = null; undo = []; redo = []; resetSelection(); cardPlay = null; dealPick = null; viewer = null; error = '';
@@ -1057,8 +1057,8 @@ export function createGameView(root) {
   function finishGame() {
     const g = G.g;
     if (!g || g.phase !== 'over' || G.result) return;
-    if ((G.imported || G.unrated) && !online) {
-      // A game loaded from a file isn't rated (it may also finish online and be rated there), nor one with moves taken back against the AI.
+    if (G.imported && !online) {
+      // A game loaded from a file isn't rated (it may also finish online and be rated there).
       const { place } = playerPlaces(g);
       G.result = Array.from({ length: g.players }, (_, p) => ({ player: p, name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? (G.levels?.[p] || 'medium') : null, place: place[p], before: null, after: null }));
       persist();
@@ -1067,7 +1067,9 @@ export function createGameView(root) {
     const seats = Array.from({ length: g.players }, (_, p) => ({
       name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? (G.levels?.[p] || 'medium') : null,
     }));
-    G.result = recordGame(g, seats, G.rec || null, online ? `room-${online.code}-${online.room.created}` : undefined);
+    const id = online ? `room-${online.code}-${online.room.created}` : `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    G.result = recordGame(g, seats, G.rec || null, id);
+    G.gameId = id;
     if (!online) persist();
     backup();
   }
@@ -1076,13 +1078,14 @@ export function createGameView(root) {
     const g = G.g;
     const ord = (n) => ['1st', '2nd', '3rd'][n - 1] || `${n}th`;
     const rows = (G.result || []).slice().sort((a, b) => a.place - b.place).map((r) => `<tr><td>${ord(r.place)}</td><td>${esc(r.name)}${r.type === 'ai' ? ` <span class="fine">(AI ${AI_LEVELS.find(([v]) => v === r.level)?.[1] || ''})</span>` : ''}</td>
-      <td class="num">${r.after != null ? `${r.after} <span class="fine">(${r.after - r.before >= 0 ? '+' : ''}${r.after - r.before})</span>` : r.type === 'ai' ? `<span class="fine">${LEVEL_RATINGS[r.level] ?? ''}</span>` : '<span class="fine">not tracked</span>'}</td></tr>`).join('');
+      <td class="num">${r.after != null && G.excluded ? `${r.before} <span class="fine">(not counted)</span>` : r.after != null ? `${r.after} <span class="fine">(${r.after - r.before >= 0 ? '+' : ''}${r.after - r.before})</span>` : r.type === 'ai' ? `<span class="fine">${LEVEL_RATINGS[r.level] ?? ''}</span>` : '<span class="fine">not tracked</span>'}</td></tr>`).join('');
     const untracked = (G.result || []).some((r) => r.type === 'human' && r.after == null);
     return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(g.winner.summary)}</b>${g.bonusRound ? ` after ${g.bonusRound} bonus round${g.bonusRound === 1 ? '' : 's'}` : ''}</p>
       ${rows ? `<table class="result-table"><tr><th>Place</th><th>Player</th><th class="num">Rating</th></tr>${rows}</table>` : ''}
-      ${G.imported && !online ? '<p class="fine">This game was loaded from a file, so it is not rated.</p>' : G.unrated && !online ? '<p class="fine">Moves were taken back in this game, so it is not rated.</p>' : untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
+      ${G.imported && !online ? '<p class="fine">This game was loaded from a file, so it is not rated.</p>' : G.excluded ? '<p class="fine">Left out of the ratings: everyone\'s rating is back to what it was before this game.</p>' : untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
       <p class="fine">This game is saved on this device${G.result ? '' : ' (saving…)'}${currentUser() ? ' and backed up to your account' : ''}.</p>
-      <div class="actions">${online ? '<button class="btn btn-primary" data-act="online-leave">Leave the room</button>' : '<button class="btn btn-primary" data-act="new">New game</button>'}</div></div>`;
+      <div class="actions">${online ? '<button class="btn btn-primary" data-act="online-leave">Leave the room</button>' : '<button class="btn btn-primary" data-act="new">New game</button>'}
+        ${G.gameId && !G.excluded && (G.result || []).some((r) => r.after != null) ? '<button class="btn" data-act="exclude-game">Exclude from ratings</button>' : ''}</div></div>`;
   }
 
   // ----- special cards ------------------------------------------------------------
@@ -1464,6 +1467,10 @@ export function createGameView(root) {
         return;
       }
       case 'save-game': saveGameFile(); return;
+      case 'exclude-game':
+        if (!confirm('Leave this game out of the ratings? Each person\'s rating goes back to what it was before it.')) return;
+        if (excludeGame(G.gameId)) { G.excluded = true; if (!online) persist(); backup(); }
+        break;
       case 'load-type': pendingLoad.types[Number(el.dataset.p)] = el.dataset.v; break;
       case 'load-cancel': pendingLoad = null; break;
       case 'load-start':
@@ -1504,7 +1511,6 @@ export function createGameView(root) {
           if (practice()) {
             redo.push({ s: G.g, actions: G.rec ? G.rec.actions.slice(u.n) : [] });
             clearTimeout(aiTimer); aiTimer = null; thinking = null; // an AI move being worked out is dropped
-            G.unrated = true;
           }
           G.g = u.s;
           if (G.rec) G.rec.actions.length = u.n;
