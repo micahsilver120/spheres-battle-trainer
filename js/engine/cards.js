@@ -261,24 +261,19 @@ const EFFECTS = {
   diplomacy: {
     check(state) { if (!state.cards.deck.length && !state.cards.discard.length) throw new Error('no special cards left to draw'); },
     // params.keep: 2 card ids to keep; params.give: { player: cardId } for each other player.
+    // params.deal === 'choose' (a person playing): the cards are drawn and shown, then the
+    // player deals them with a { type: 'diplomacyDeal' } action. Otherwise dealt at once.
     // The drawn cards are the top (players + 1) of the deck, shown to everyone.
     apply(state, { player, params }) {
       const n = state.players + 1;
       const drawn = [];
       for (let i = 0; i < n; i++) { const c = drawCard(state, player); if (c) drawn.push(takeFromHand(state, player, c.id)); }
-      const keep = (params.keep || []).map((id) => drawn.find((c) => c.id === id)).filter(Boolean);
-      for (const c of drawn) if (keep.length < 2 && !keep.includes(c)) keep.push(c);
-      let rest = drawn.filter((c) => !keep.includes(c));
-      state.cards.hands[player].push(...keep);
-      for (let p = 0; p < state.players; p++) {
-        if (p === player || !rest.length) continue;
-        const want = params.give?.[p];
-        const c = rest.find((x) => x.id === want) || rest[0];
-        rest = rest.filter((x) => x !== c);
-        state.cards.hands[p].push(c);
+      if (params.deal === 'choose' && drawn.length > 2) {
+        state.cards.deal = { player, drawn };
+        log(state, `  draws ${drawn.map(cardName).join(', ')}`);
+        return;
       }
-      state.cards.hands[player].push(...rest);
-      log(state, `  draws ${drawn.map(cardName).join(', ')}; keeps ${keep.map(cardName).join(' and ')}`);
+      dealDiplomacy(state, player, drawn, params);
     },
   },
   draft: { apply(state) { state.mobilize.remaining += 2; } },
@@ -434,7 +429,9 @@ const EFFECTS = {
     check: needRolled,
     apply(state, { player, params }) {
       const side = battleSide(state, player);
-      const pick = params.ignore || bestCopterTargets(state.battle, side);
+      // params.ignore: picks from copterOptions (objects, or their indexes when a person chose).
+      const opts = copterOptions(state.battle, side);
+      const pick = params.ignore ? params.ignore.map((x) => (typeof x === 'number' ? opts[x] : x)).filter(Boolean) : bestCopterTargets(state.battle, side);
       const p = state.battle.pending;
       for (const { list, index } of pick) {
         if (list === 'event') { const e = p.events[index]; if (e) e.ignored = true; } else if (!p.ignored[list].includes(index)) p.ignored[list].push(index);
@@ -452,6 +449,25 @@ const EFFECTS = {
   },
   intercept: { apply() { /* handled by the stack */ } },
 };
+
+// Diplomacy: the player keeps 2 of the drawn cards and gives one to each other player
+// (any left over also go to the player). Missing choices fall back to card order.
+function dealDiplomacy(state, player, drawn, params) {
+  const keep = (params.keep || []).map((id) => drawn.find((c) => c.id === id)).filter(Boolean);
+  for (const c of drawn) if (keep.length < 2 && !keep.includes(c)) keep.push(c);
+  let rest = drawn.filter((c) => !keep.includes(c));
+  state.cards.hands[player].push(...keep);
+  for (let p = 0; p < state.players; p++) {
+    if (p === player || !rest.length) continue;
+    const want = params.give?.[p];
+    const c = rest.find((x) => x.id === want) || rest[0];
+    rest = rest.filter((x) => x !== c);
+    state.cards.hands[p].push(c);
+    log(state, `  gives ${cardName(c)} to ${playerName(state, p)}`);
+  }
+  state.cards.hands[player].push(...rest);
+  log(state, `  ${playerName(state, player)} keeps ${keep.map(cardName).join(' and ')}`);
+}
 
 function needRolled(state) {
   if (!state.battle?.pending) throw new Error('play this after the dice of a round are rolled');
@@ -488,13 +504,22 @@ function strikeAttackers(state, { params, entry }, label) {
 }
 
 // Combat Copter: try every pair of the opponent's dice and ignore the pair that helps most.
-export function bestCopterTargets(b, side) {
-  const p = b.pending;
+// The opponent's dice that Combat Copter may ignore, each with a label for people.
+export function copterOptions(b, side) {
+  const p = b?.pending;
+  if (!p) return [];
   const opp = side === 'att' ? 'def' : 'att';
+  const who = opp === 'att' ? 'Attacker' : 'Defender';
+  const face = { kill: 'kill', cancel: 'block', blank: 'blank' };
   const options = [];
-  p[`${opp}Roll`].forEach((_, i) => { if (!p.ignored[`${opp}Roll`].includes(i)) options.push({ list: `${opp}Roll`, index: i }); });
-  p[`${opp}Special`].forEach((_, i) => { if (!p.ignored[`${opp}Special`].includes(i)) options.push({ list: `${opp}Special`, index: i }); });
-  p.events.forEach((e, i) => { if (e.type === 'special' && e.side === opp && !e.ignored) options.push({ list: 'event', index: i }); });
+  p[`${opp}Roll`].forEach((v, i) => { if (!p.ignored[`${opp}Roll`].includes(i)) options.push({ list: `${opp}Roll`, index: i, label: `${who} die ${v}` }); });
+  p[`${opp}Special`].forEach((f, i) => { if (!p.ignored[`${opp}Special`].includes(i)) options.push({ list: `${opp}Special`, index: i, label: `${who} special: ${face[f]}` }); });
+  p.events.forEach((e, i) => { if (e.type === 'special' && e.side === opp && !e.ignored) options.push({ list: 'event', index: i, label: `${who} extra special: ${face[e.face]}` }); });
+  return options;
+}
+
+export function bestCopterTargets(b, side) {
+  const options = copterOptions(b, side).map(({ list, index }) => ({ list, index }));
   const score = (pick) => {
     const trial = structuredClone(b);
     for (const { list, index } of pick) {
@@ -580,6 +605,34 @@ export const CARD_HANDLERS = {
     state.cards.discard.push(c);
     state.mobilize.remaining += 1;
     log(state, `${playerName(state, player)} discards a card: +1 unit for ${fname(state, f)}`);
+  },
+  // Diplomacy played by a person: deal the drawn cards (keep 2, one to each other player).
+  diplomacyDeal(state, { player, keep = [], give = {} }) {
+    const d = state.cards.deal;
+    if (!d) throw new Error('no Diplomacy cards to deal');
+    if (d.player !== player) throw new Error(`${playerName(state, d.player)} deals the Diplomacy cards`);
+    const ids = new Set(d.drawn.map((c) => c.id));
+    if (keep.length !== 2 || new Set(keep).size !== 2 || !keep.every((id) => ids.has(id))) throw new Error('keep 2 of the drawn cards');
+    const given = [];
+    for (let p = 0; p < state.players; p++) {
+      if (p === player) continue;
+      const id = give[p];
+      if (id === undefined) continue;
+      if (!ids.has(id) || keep.includes(id) || given.includes(id)) throw new Error('give each player a different card you are not keeping');
+      given.push(id);
+    }
+    const others = Math.min(state.players - 1, d.drawn.length - 2);
+    if (given.length !== others) throw new Error('give a card to each other player');
+    state.cards.deal = null;
+    dealDiplomacy(state, player, d.drawn, { keep, give });
+  },
+  // Special Forces: how many of this round's flexible special dice count as kills (the rest block).
+  forcesSplit(state, { player, kills }) {
+    const b = state.battle;
+    const side = battleSide(state, player);
+    if (!b?.pending || !side || !b.specialForces[side]) throw new Error('Special Forces: only in a rolled round of your battle');
+    if (!Number.isInteger(kills) || kills < 0) throw new Error('choose how many count as kills');
+    b.pending.flex = { ...(b.pending.flex || {}), [side]: kills };
   },
   desperate(state, { player, card }) {
     const side = battleSide(state, player);
@@ -758,6 +811,10 @@ export function cardFields(state, player, cardId, faction, p = {}) {
     ];
     case 'drone': return [{ key: 'n', type: 'number', min: 1, max: Math.min(5, state.battle?.att || 1), label: 'Attacking units to sacrifice' }];
     case 'antiAir': case 'subStrike': return [{ key: 'n', type: 'number', min: 1, max: 2, label: 'Units to remove' }];
+    case 'combatCopter': {
+      const opts = copterOptions(state.battle, battleSide(state, player));
+      return [{ key: 'ignore', type: 'cards', count: Math.min(2, opts.length), label: "Opponent's dice to ignore", options: opts.map((o, i) => ({ value: i, label: o.label })) }];
+    }
     default: return [];
   }
 }

@@ -18,6 +18,8 @@
 //   { type: 'resolveCard' }                  nobody responds to the card on the stack
 //   { type: 'discardForUnit', player, card } mobilization: +1 unit for the placing faction
 //   { type: 'desperate', player, card }      combat: discard for 1 extra special die this round
+//   { type: 'diplomacyDeal', player, keep, give }  after Diplomacy played with deal: 'choose'
+//   { type: 'forcesSplit', player, kills }   Special Forces: flexible dice counted as kills
 import { bestGrouping, SPECIAL_FACES, DEFAULT_RULES } from '../combat.js';
 import { getBoard } from '../board.js';
 import { nextRandom } from './rng.js';
@@ -200,9 +202,10 @@ export function legalActions(state) {
 }
 
 // ----- applying actions ------------------------------------------------------
-const CARD_ACTIONS = new Set(['card', 'resolveCard', 'discardForUnit', 'desperate']);
+const CARD_ACTIONS = new Set(['card', 'resolveCard', 'discardForUnit', 'desperate', 'diplomacyDeal', 'forcesSplit']);
 
 export function applyAction(state, action) {
+  if (state.cards?.deal && action.type !== 'diplomacyDeal') throw new Error(`waiting for ${playerName(state, state.cards.deal.player)} to deal the Diplomacy cards`);
   if (CARD_ACTIONS.has(action.type)) {
     CARD_HANDLERS[action.type](state, action);
     return state;
@@ -376,13 +379,16 @@ export function roundResult(b) {
   }
   // Flexible dice: kills up to what the opponent can lose, the rest as blocks.
   const cap = { att: p.j, def: p.k };
+  const flexKills = { att: 0, def: 0 };
   for (const s of ['att', 'def']) {
-    const asKills = Math.min(flexible[s], Math.max(0, cap[s] - kills[s]));
+    const chosen = p.flex?.[s];
+    const asKills = chosen != null ? Math.min(flexible[s], chosen) : Math.min(flexible[s], Math.max(0, cap[s] - kills[s]));
+    flexKills[s] = asKills;
     kills[s] += asKills;
     blocks[s] += flexible[s] - asKills;
   }
   const eff = { att: Math.max(0, kills.att - blocks.def), def: Math.max(0, kills.def - blocks.att) };
-  return { kills, blocks, attLoss: Math.min(eff.def, p.k), defLoss: Math.min(eff.att, p.j) };
+  return { kills, blocks, flexible, flexKills, attLoss: Math.min(eff.def, p.k), defLoss: Math.min(eff.att, p.j) };
 }
 
 export function resolveBattleRound(state) {

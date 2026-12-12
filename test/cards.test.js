@@ -278,3 +278,46 @@ test('rollBattleRound keeps losses pending until resolve', () => {
   applyAction(g, { type: 'resolve' });
   assert.equal(g.battle?.pending ?? null, null);
 });
+
+test('Diplomacy by a person: cards are shown, then dealt as the player chooses', () => {
+  const g = position([['fra', 0, 2], ['ger', 1, 2], ['ita', 2, 2]], { players: [0, 1, 2] });
+  g.phase = 'mobilize';
+  g.mobilize = { order: [0], index: 0, remaining: 1, placedAny: false };
+  play(g, 0, give(g, 0, 'diplomacy'), { deal: 'choose' });
+  const drawn = g.cards.deal.drawn.map((c) => c.id);
+  assert.equal(drawn.length, 4);
+  assert.throws(() => applyAction(g, { type: 'place', to: 'fra', units: 1 }), /deal the Diplomacy/);
+  assert.throws(() => applyAction(g, { type: 'diplomacyDeal', player: 0, keep: [drawn[0], drawn[0]], give: {} }), /keep 2/);
+  applyAction(g, { type: 'diplomacyDeal', player: 0, keep: [drawn[3], drawn[1]], give: { 1: drawn[0], 2: drawn[2] } });
+  assert.equal(g.cards.deal, null);
+  assert.deepEqual(g.cards.hands[0].map((c) => c.id).sort(), [drawn[1], drawn[3]].sort());
+  assert.equal(g.cards.hands[1][0].id, drawn[0]);
+  assert.equal(g.cards.hands[2][0].id, drawn[2]);
+});
+
+test('Combat Copter by a person: ignores the dice they pick', () => {
+  const g = position([['fra', 0, 6], ['ger', 1, 5]]);
+  const c = give(g, 1, 'combatCopter');
+  applyAction(g, { type: 'attack', from: 'fra', to: 'ger' });
+  applyAction(g, { type: 'roll' });
+  rigRound(g, [6, 6, 1, 1, 1], [1, 1, 1, 1, 1]);
+  play(g, 1, c, { ignore: [2, 3] }); // two of the 1s: the 6s still kill
+  assert.deepEqual(g.battle.pending.ignored.attRoll, [2, 3]);
+  assert.equal(roundResult(g.battle).defLoss, 2);
+});
+
+test('Special Forces by a person: chooses how many flexible dice are kills', () => {
+  const g = position([['fra', 0, 8], ['ger', 1, 6]]);
+  const c = give(g, 0, 'specialForces');
+  applyAction(g, { type: 'attack', from: 'fra', to: 'ger' });
+  play(g, 0, c);
+  applyAction(g, { type: 'roll' });
+  rigRound(g, [1, 1, 1, 1, 1], [6, 1, 1, 1, 1]);
+  g.battle.pending.attSpecial = ['kill'];
+  assert.equal(roundResult(g.battle).flexKills.att, 1, 'automatic: a kill');
+  applyAction(g, { type: 'forcesSplit', player: 0, kills: 0 });
+  const r = roundResult(g.battle);
+  assert.equal(r.defLoss, 0);
+  assert.equal(r.attLoss, 0, 'counted as a block, it stops the defender\'s kill');
+  assert.throws(() => applyAction(g, { type: 'forcesSplit', player: 1, kills: 0 }), /Special Forces/);
+});

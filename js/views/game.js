@@ -71,6 +71,7 @@ export function createGameView(root) {
   let viewer = null; // player whose hand is shown
   let lastActivePlayer = null;
   let cardPlay = null; // { player, cardId, faction, params, skipped }
+  let dealPick = null; // Diplomacy deal being chosen: { keep: [ids], give: { player: id } }
   let passPlace = false; // passing with Infrastructure: choose where its unit goes
 
   const B = () => getBoard(G.g ? G.g.board : (G.draft ? G.draft.board : G.setup.board));
@@ -163,6 +164,7 @@ export function createGameView(root) {
     if (G.draft) return G.draft.players[G.draft.picks.length];
     const g = G.g;
     if (!g || g.phase === 'over') return null;
+    if (g.cards.deal) return g.cards.deal.player;
     if (g.stack.length) return 'any';
     if (awaitingDraw(g)) return 'host';
     if (g.phase === 'battle') return playerOf(g, g.battle.attacker);
@@ -178,6 +180,7 @@ export function createGameView(root) {
     if (a === 'play-card' || a === 'discard') return true; // from my own hand; the rules check the timing
     if (a.startsWith('cp-') || a === 'cancel-target') return cardPlay?.player === me || controller() === me;
     if (a === 'resolve-card') return true;
+    if (a === 'sf-split') return Number(el.dataset.p) === me;
     if (g?.phase === 'battle' && ['let-roll', 'resolve'].includes(a) && isAI(playerOf(g, g.battle.attacker))) return playerOf(g, g.battle.defender) === me;
     const c = controller();
     return c === me || c === 'any' || (c === 'host' && isHostMe());
@@ -714,6 +717,46 @@ export function createGameView(root) {
       <p class="fine">Special dice: ⛨ blocks a kill, ✕ is a kill. Greyed dice are ignored.</p></div>`;
   }
 
+  // Special Forces: a person decides how many of their flexible special dice are kills.
+  function forcesChooser(g, r) {
+    const b = g.battle;
+    return ['att', 'def'].map((side) => {
+      const n = r.flexible?.[side] || 0;
+      const p = playerOf(g, side === 'att' ? b.attacker : b.defender);
+      if (!b.specialForces[side] || !n || isAI(p) || (online && p !== online.seat)) return '';
+      const cur = r.flexKills[side];
+      return `<div class="row"><span>${pName(g, p)}: Special Forces dice as kills (the rest block)</span>
+        <span class="row-r seg seg-small">${Array.from({ length: n + 1 }, (_, k) => `<button data-act="sf-split" data-p="${p}" data-k="${k}" aria-checked="${k === cur}">${k}</button>`).join('')}</span></div>`;
+    }).join('');
+  }
+
+  // Diplomacy played by a person: keep 2 of the drawn cards, give one to each other player.
+  function dealPanel(g) {
+    const d = g.cards.deal;
+    const mine = !online || online.seat === d.player;
+    const label = (id) => esc(CARD_TYPES[d.drawn.find((c) => c.id === id).kind].name);
+    if (!mine) return `<div class="panel"><p>${pName(g, d.player)} is dealing the Diplomacy cards: ${d.drawn.map((c) => label(c.id)).join(', ')}.</p>${onlineBar()}</div>`;
+    dealPick = dealPick || { keep: [], give: {} };
+    const others = Array.from({ length: g.players }, (_, p) => p).filter((p) => p !== d.player);
+    const need = Math.min(others.length, d.drawn.length - 2);
+    const givenIds = Object.values(dealPick.give);
+    const keepRow = `<div class="choicelist">${d.drawn.map((c) => `<button class="btn btn-small${dealPick.keep.includes(c.id) ? ' on' : ''}" data-act="deal-keep" data-v="${c.id}">${label(c.id)}</button>`).join('')}</div>`;
+    let giveRows = '';
+    if (dealPick.keep.length === 2) {
+      const rest = d.drawn.filter((c) => !dealPick.keep.includes(c.id));
+      giveRows = others.slice(0, need).map((p) => `<div class="row"><span>Give to ${pName(g, p)}</span><span class="row-r choicelist">${rest.map((c) => {
+        const taken = givenIds.includes(c.id) && dealPick.give[p] !== c.id;
+        return `<button class="btn btn-small${dealPick.give[p] === c.id ? ' on' : ''}" data-act="deal-give" data-p="${p}" data-v="${c.id}" ${taken ? 'disabled' : ''}>${label(c.id)}</button>`;
+      }).join('')}</span></div>`).join('');
+    }
+    const ready = dealPick.keep.length === 2 && others.slice(0, need).every((p) => dealPick.give[p] !== undefined);
+    return `<div class="panel panel-card"><div class="mp-title">Diplomacy</div>
+      <p>${pName(g, d.player)} drew these cards (shown to everyone).</p>
+      <p class="fine">Keep 2 (${dealPick.keep.length} of 2 chosen):</p>${keepRow}${giveRows}
+      ${d.drawn.length - 2 > need ? '<p class="fine">Cards nobody else gets go to your hand too.</p>' : ''}
+      <div class="actions"><button class="btn btn-primary" data-act="deal-done" ${ready ? '' : 'disabled'}>Deal the cards</button></div></div>`;
+  }
+
   function battlePanel() {
     const g = G.g;
     const b = g.battle;
@@ -742,6 +785,7 @@ export function createGameView(root) {
       return `<div class="panel">${head}
         <div class="counts"><span><span class="dot att"></span>Attackers <b>${b.att}</b></span><span><span class="dot def"></span>Defenders <b>${def}</b></span></div>
         ${diceView(r)}
+        ${forcesChooser(g, r)}
         <p class="fine">Both sides may now play battle cards (Sniper, Heavy Armor, Elite Unit, Combat Copter, Special Forces) or discard any card for an extra special die, from their hand below.</p>
         ${attAI && !defHuman ? '<p class="fine">AI battle…</p>' : `<div class="actions"><button class="btn btn-primary" data-act="resolve">Apply losses</button></div>`}</div>`;
     }
@@ -896,7 +940,7 @@ export function createGameView(root) {
     const problem = cur ? null : checkCard(g, cardPlay.player, cardPlay.cardId, cardPlay.faction, cardPlay.params);
     return `<div class="panel panel-card"><div class="mp-title">${esc(type.name)} <span class="fine">&nbsp;for ${facName(g, cardPlay.faction)}</span></div>
       <p class="fine">${esc(type.text)}</p>
-      ${c.kind === 'diplomacy' ? '<p class="fine">You keep the first 2 cards drawn; the rest are dealt to the other players in turn.</p>' : ''}
+      ${c.kind === 'diplomacy' ? '<p class="fine">The cards drawn are shown to everyone; then you choose the 2 you keep and who gets each of the others.</p>' : ''}
       ${shown}${input}
       ${problem ? `<p class="error-text">${esc(problem)}</p>` : ''}
       <div class="actions">${cur ? '' : `<button class="btn btn-primary" data-act="cp-play" ${problem ? 'disabled' : ''}>Play ${esc(type.name)}</button>`}
@@ -989,6 +1033,7 @@ export function createGameView(root) {
   }
 
   function mainPanel(g) {
+    if (g.cards.deal) return dealPanel(g);
     if (g.stack.length) return stackPanel();
     if (g.phase === 'over') { finishGame(); return overPanel(); }
     if (awaitingDraw(g)) return drawPanel();
@@ -1075,7 +1120,7 @@ export function createGameView(root) {
       return isAI(d.players[d.picks.length]) ? () => pick(aiDraftPick(d)) : null;
     }
     const g = G.g;
-    if (!g || g.phase === 'over' || cardPlay) return null;
+    if (!g || g.phase === 'over' || cardPlay || g.cards.deal) return null;
     if (awaitingDraw(g)) {
       if (!online && (!(G.types || []).includes('ai') || humans().length >= 2)) return null;
       return () => { activeFaction(g); G.rec?.actions.push({ type: 'draw' }); undo = []; persist(); };
@@ -1083,7 +1128,7 @@ export function createGameView(root) {
     if (g.phase === 'battle' && !g.stack.length) {
       const b = g.battle;
       const defP = playerOf(g, b.defender);
-      if (isAI(playerOf(g, b.attacker)) && !isAI(defP) && g.cards.hands[defP].length) {
+      if (isAI(playerOf(g, b.attacker)) && !isAI(defP) && (g.cards.hands[defP].length || b.specialForces.def)) {
         // Give the human defender a chance to play cards before the AI rolls or applies losses.
         if (b.rounds === 0 && !b.pending && !b.won && G.humanWindow !== battleKey(g)) return null;
         if (b.pending) {
@@ -1169,8 +1214,10 @@ export function createGameView(root) {
   }
   function playCardNow() {
     const { player, cardId, faction, params } = cardPlay;
+    const kind = G.g.cards.hands[player].find((c) => c.id === cardId)?.kind;
     cardPlay = null;
-    act({ type: 'card', player, card: cardId, faction, ...params });
+    dealPick = null;
+    act({ type: 'card', player, card: cardId, faction, ...params, ...(kind === 'diplomacy' ? { deal: 'choose' } : {}) });
   }
 
   root.addEventListener('click', (e) => {
@@ -1320,6 +1367,20 @@ export function createGameView(root) {
         break;
       }
       case 'cp-done': cardPlay.done.push(el.dataset.key); break;
+      case 'deal-keep': {
+        const id = Number(el.dataset.v);
+        const k = dealPick.keep;
+        dealPick = { keep: k.includes(id) ? k.filter((x) => x !== id) : k.length < 2 ? [...k, id] : k, give: {} };
+        break;
+      }
+      case 'deal-give': dealPick.give[Number(el.dataset.p)] = Number(el.dataset.v); break;
+      case 'deal-done': {
+        const pick = dealPick;
+        dealPick = null;
+        act({ type: 'diplomacyDeal', player: g.cards.deal.player, keep: pick.keep, give: pick.give });
+        break;
+      }
+      case 'sf-split': act({ type: 'forcesSplit', player: Number(el.dataset.p), kills: Number(el.dataset.k) }); break;
       case 'cp-skip': cardPlay.skipped.push(el.dataset.key); break;
       case 'cp-cancel': cardPlay = null; break;
       case 'cp-play': playCardNow(); break;

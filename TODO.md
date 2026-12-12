@@ -64,8 +64,8 @@ Work goes top to bottom. Each item is committed on its own.
 - [x] Card effects in the engine, each with tests
 - [x] Card play in the app, including cards played on an opponent's turn (Intercept, Sub Strike, Anti-Air, Spark Unrest)
 - [x] Hotseat: full-screen board, player names and colours, visible turn-card draws, odds on/off
-- [ ] Diplomacy: let the player choose which 2 cards to keep and who gets the rest (now automatic)
-- [ ] Card choices made automatically for now: Combat Copter picks the 2 dice that matter most; Special Forces dice count as kills first, then blocks
+- [x] Diplomacy: a person chooses which 2 cards to keep and who gets the rest (the AI still deals automatically)
+- [x] Combat Copter and Special Forces: a person picks the dice to ignore and how many Special Forces dice are kills (the AI still chooses automatically)
 
 Card counts read from the sheets:
 
