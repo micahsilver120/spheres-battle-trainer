@@ -4,3 +4,6 @@ Thumbs.db
 
 # neural network training data (large, stays on this computer)
 data/
+models/*.part.json
+models/t-*
+models/trial*
