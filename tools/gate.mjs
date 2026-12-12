@@ -1,0 +1,103 @@
+// Quick test: does the neural AI beat Hard 2 games in 3? 1 vs 1 only, and it stops as soon as
+// the answer is clear (a sequential test), at most --max games.
+//
+//   node tools/gate.mjs --model models/r1.json
+//   node tools/gate.mjs --model models/r1.json --playouts 320 --depth 60
+//
+// Games come in pairs with the same map and dice seed and the seats swapped, so a lucky start
+// helps both sides equally. Saved as it goes: stop any time, run it again to carry on.
+import { isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { SETUPS, argsOf, readLines, appendLine, runPool, defaultWorkers } from './pool.mjs';
+
+// Passing means "wins about 67%", failing means "wins about 50%". With 5% / 10% error chances.
+export const HIGH = 0.67; export const LOW = 0.5;
+const PASS_AT = Math.log((1 - 0.1) / 0.05); const FAIL_AT = Math.log(0.1 / (1 - 0.05));
+/** Evidence so far: 'pass', 'fail' or null (keep playing). score is wins, a tie counts half. */
+export function verdict(score, n) {
+  const llr = score * Math.log(HIGH / LOW) + (n - score) * Math.log((1 - HIGH) / (1 - LOW));
+  return llr >= PASS_AT ? 'pass' : llr <= FAIL_AT ? 'fail' : null;
+}
+
+async function workerMain() {
+  const { newGame, applyAction, activeFaction, aiAction, playerPlaces } = await import('../js/engine/index.js');
+  const { mixedAction, LEVELS } = await import('../js/engine/search.js');
+  const { Net, setValueNet } = await import('../js/engine/nn.js');
+  if (workerData.model) setValueNet(Net.fromJSON(JSON.parse(readFileSync(workerData.model, 'utf8'))));
+  LEVELS.nn.playouts = workerData.playouts; LEVELS.nn.depth = workerData.depth;
+  parentPort.on('message', (plan) => {
+    const t0 = Date.now();
+    try {
+      const { players: P, factions: F } = SETUPS[plan.setup];
+      const g = newGame({ players: Array.from({ length: F }, (_, f) => f % P), seed: plan.seed });
+      const think = [0, 0]; const turns = [0, 0];
+      for (let n = 0; n < 200000 && g.phase !== 'over'; n++) {
+        if (g.phase === 'actions' && !g.turn && !g.stack.length) { activeFaction(g); continue; }
+        let who = null; const t1 = performance.now();
+        const a = mixedAction(g, () => true, (p) => { who = p; return p === plan.seat ? 'nn' : workerData.against; });
+        if (who !== null) { const k = who === plan.seat ? 0 : 1; think[k] += performance.now() - t1; turns[k]++; }
+        applyAction(g, a || aiAction(g, () => true));
+      }
+      const { place } = playerPlaces(g);
+      const mine = place[plan.seat]; const theirs = place[1 - plan.seat];
+      parentPort.postMessage({ ...plan, score: mine < theirs ? 1 : mine > theirs ? 0 : 0.5,
+        ms: think.map((x, k) => Math.round(x / Math.max(1, turns[k]))), secs: Math.round((Date.now() - t0) / 1000) });
+    } catch (e) { parentPort.postMessage({ ...plan, error: String(e?.stack || e) }); }
+  });
+}
+
+async function main() {
+  const o = argsOf({ model: 'models/r1.json', against: 'high', max: 100, playouts: 160, depth: 40, workers: defaultWorkers() });
+  const model = fileURLToPath(new URL(`../${o.model}`, import.meta.url));
+  const text = readFileSync(model, 'utf8');
+  // Results belong to this exact network and settings; a retrained one starts from zero.
+  const id = createHash('sha256').update(text).digest('hex').slice(0, 8);
+  const name = `${id}-${o.against}-p${o.playouts}-d${o.depth}`;
+  const file = fileURLToPath(new URL(`../data/gate/${name}.jsonl`, import.meta.url));
+  const results = new Map(readLines(file).map((r) => [r.i, r]));
+  const opp = { low: 'Easy', medium: 'Medium', high: 'Hard', rules: 'the rule AI' }[o.against];
+  if (!opp) throw new Error('--against must be rules, low, medium or high');
+
+  // Judge games in schedule order, with no gaps, whole pairs only. Judging in finishing order
+  // would favour whoever wins the short games.
+  const tally = () => {
+    let s = 0; let n = 0;
+    while (n < o.max && results.has(n) && results.has(n + 1)) {
+      s += results.get(n).score + results.get(n + 1).score; n += 2;
+      const v = verdict(s, n); if (v) return { s, n, v };
+    }
+    return { s, n, v: null };
+  };
+  console.log(`Neural AI (${o.model}, ${o.playouts} looks, ${o.depth} steps) against ${opp}: at most ${o.max} games, ${results.size} saved.`);
+  let i = 0; let errors = 0; const t0 = Date.now(); let fresh = 0;
+  if (!tally().v) {
+    await runPool({
+      script: fileURLToPath(import.meta.url), workerData: { model, against: o.against, playouts: o.playouts, depth: o.depth }, workers: Math.min(o.workers, o.max),
+      next: () => {
+        while (results.has(i)) i++;
+        if (i >= o.max) return null;
+        const k = i++; const pair = k >> 1;
+        return { i: k, setup: pair % 2 ? '1v1-4' : '1v1-3', seed: 900001 + pair, seat: k % 2 };
+      },
+      onResult: (r) => {
+        if (r.error) { console.log(r.error); if (++errors > 5) throw new Error('too many failed games'); return undefined; }
+        results.set(r.i, r); appendLine(file, r); fresh++;
+        const all = [...results.values()]; const sc = all.reduce((x, q) => x + q.score, 0);
+        console.log(`${all.length} games: neural ${sc}, ${opp} ${all.length - sc} (${Math.round((100 * sc) / all.length)}%) · ${Math.round((Date.now() - t0) / 60000)} min`);
+        return tally().v ? 'stop' : undefined;
+      },
+    });
+  }
+  const { s, n, v } = tally(); const p = n ? s / n : 0;
+  const all = [...results.values()]; const avg = (k) => Math.round(all.reduce((x, q) => x + q.ms[k], 0) / Math.max(1, all.length));
+  const half = n ? 1.96 * Math.sqrt(Math.max(0.01, p * (1 - p)) / n) : 1;
+  console.log(`\nResult after ${n} games: the neural AI scored ${Math.round(100 * p)}% against ${opp} (likely range ${Math.round(100 * Math.max(0, p - half))}–${Math.round(100 * Math.min(1, p + half))}%).`);
+  console.log(`Thinking time per decision: neural ${avg(0)} ms, ${opp} ${avg(1)} ms.`);
+  console.log(v === 'pass' ? `PASS: clearly stronger than ${opp}, in line with winning 2 in 3.`
+    : v === 'fail' ? `NOT YET: no sign it wins 2 in 3 against ${opp}.`
+      : `UNDECIDED at ${n} games: ${p >= HIGH ? 'it reached 67%, but only just' : 'better or about equal, but short of 67%'}.`);
+  process.exitCode = v === 'pass' ? 0 : 3; // learn.mjs reads this
+}
+if (isMainThread) { if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e.message || e); process.exit(1); }); } else if (workerData) workerMain();

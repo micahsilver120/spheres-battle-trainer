@@ -2,16 +2,18 @@
 //
 //   node tools/train.mjs --data medium --out models/r1.json
 //   node tools/train.mjs --data medium,r2 --out models/r2.json     (several sets together)
+//   node tools/train.mjs --data medium --init models/r0.json --lr 0.0003 --out models/r1.json
+//                                                  (start from an earlier network)
 //
 // Whole games (not positions) are held back for checking, so the score it prints is honest.
 // The weights from the best check are the ones saved.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { features, featureCount, Net, Adam, VALUE_MAX } from '../js/engine/nn.js';
 import { SETUPS, argsOf, readLines } from './pool.mjs';
 
-const o = argsOf({ data: 'medium', out: 'models/r1.json', epochs: 60, patience: 6, hidden: '64,32', lr: 0.001, batch: 64, decay: 0.0005, dropout: 0.1, seed: 1 });
+const o = argsOf({ data: 'medium', out: 'models/r1.json', init: '', epochs: 60, patience: 6, hidden: '64,32', lr: 0.001, batch: 64, decay: 0.0005, dropout: 0.1, seed: 1 });
 const file = (tag) => fileURLToPath(new URL(`../data/selfplay/${tag}.jsonl`, import.meta.url));
 
 let t = (o.seed * 7919) >>> 0;
@@ -53,9 +55,13 @@ const error = (net, d) => d.reduce((s, q) => s + q.w * (net.forward(q.x) - q.y) 
 // What a network that knows nothing would score: always the average.
 const baseline = check.reduce((s, q) => s + q.w * (meanY - q.y) ** 2, 0) / sumW(check);
 
-const net = new Net(sizes, o.seed);
+const net = o.init ? Net.fromJSON(JSON.parse(readFileSync(fileURLToPath(new URL(`../${o.init}`, import.meta.url)), 'utf8'))) : new Net(sizes, o.seed);
 const adam = new Adam(net, o.lr);
 let best = { err: Infinity, json: null, epoch: 0 };
+if (o.init) {
+  best = { err: error(net, check), json: net.toJSON(), epoch: 0 };
+  console.log(`Starting from ${o.init}: check error ${best.err.toFixed(4)} before any training here.`);
+}
 const order = train.map((_, i) => i);
 const noisy = new Float32Array(sizes[0]);
 const t0 = Date.now();

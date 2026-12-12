@@ -2,6 +2,7 @@
 // sample of positions from each game is saved with how each player finished.
 //
 //   node tools/selfplay.mjs --games 1000                          Medium plays itself
+//   node tools/selfplay.mjs --games 20000 --level rules           the rule AI: weaker, 100x faster
 //   node tools/selfplay.mjs --games 1000 --level nn --model models/r1.json --tag r2
 //
 // --games is the total wanted in the file: stop any time (Ctrl+C), run it again to carry on.
@@ -12,7 +13,9 @@ import { fileURLToPath } from 'node:url';
 import { SETUPS, argsOf, readLines, appendLine, runPool, defaultWorkers } from './pool.mjs';
 
 const IDS = Object.keys(SETUPS);
-const SAMPLE = 0.1; // share of decisions whose position is saved
+// Share of decisions whose position is saved. Rule AI games are so quick (80 a second or so)
+// that it pays to take few positions from each of very many games.
+const sampleRate = (level) => (level === 'rules' ? 0.025 : 0.1);
 const EXPLORE = 0.08; // share of decisions left to the plain rule AI, for more varied games
 
 async function workerMain() {
@@ -32,7 +35,7 @@ async function workerMain() {
       for (let n = 0; n < 200000 && g.phase !== 'over'; n++) {
         if (g.phase === 'actions' && !g.turn && !g.stack.length) { activeFaction(g); continue; }
         const settled = !g.stack.length && g.phase !== 'battle';
-        if (settled && rand() < SAMPLE) pos.push(snapshot(g));
+        if (settled && rand() < sampleRate(workerData.level)) pos.push(snapshot(g));
         applyAction(g, rand() < EXPLORE ? aiAction(g, all) : mixedAction(g, all, () => workerData.level));
       }
       if (g.phase !== 'over') throw new Error('game did not finish');
@@ -52,15 +55,16 @@ async function main() {
   let count = done.size; let errors = 0;
   console.log(`Training games "${tag}": ${count} saved, ${o.games} wanted, ${o.workers} at once. Ctrl+C to stop; run again to carry on.`);
   if (count >= o.games) return;
-  const base = [...tag].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 1e6 * 1000;
-  let i = 0; const t0 = Date.now(); const before = count;
+  const base = [...tag].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 4e4 * 1e5;
+  let i = 0; const t0 = Date.now(); const before = count; let told = Date.now();
   await runPool({
     script: fileURLToPath(import.meta.url), workerData: { level: o.level, model: o.model }, workers: Math.min(o.workers, o.games - count),
     next: () => { while (done.has(i)) i++; if (i >= o.games) return null; const k = i++; return { i: k, setup: IDS[k % IDS.length], seed: base + k + 1 }; },
     onResult: (r) => {
       if (r.error) { console.log(`game ${r.i} failed and is skipped: ${r.error.split('\n')[0]}`); if (++errors > 20) throw new Error('too many failed games'); return; }
       appendLine(file, r); count++;
-      if (count % 10 === 0 || count >= o.games) {
+      if (Date.now() - told > 60000 || count >= o.games) {
+        told = Date.now();
         const per = (Date.now() - t0) / 1000 / (count - before);
         console.log(`${count} of ${o.games} games · about ${Math.round(3600 / per)} an hour · ${((o.games - count) * per / 3600).toFixed(1)} h left`);
       }

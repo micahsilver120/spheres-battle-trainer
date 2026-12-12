@@ -142,6 +142,8 @@ export class Net {
       this.W.push(w); this.B.push(new Float32Array(b));
     }
     this.acts = sizes.map((s) => new Float32Array(s));
+    // Which inputs of each layer aren't zero: most spaces are empty, so this skips most of the work.
+    this.live = sizes.map((s) => new Int32Array(s)); this.liveN = sizes.map(() => 0);
   }
 
   /** Output 0..1 for one input. */
@@ -150,10 +152,12 @@ export class Net {
     const last = this.W.length - 1;
     for (let l = 0; l <= last; l++) {
       const inp = A[l]; const out = A[l + 1]; const w = this.W[l]; const b = this.B[l];
-      const n = inp.length; const m = out.length;
+      const n = inp.length; const m = out.length; const live = this.live[l];
+      let c = 0; for (let i = 0; i < n; i++) if (inp[i] !== 0) live[c++] = i;
+      this.liveN[l] = c;
       for (let j = 0; j < m; j++) {
         let s = b[j]; const row = j * n;
-        for (let i = 0; i < n; i++) { const v = inp[i]; if (v !== 0) s += w[row + i] * v; }
+        for (let k = 0; k < c; k++) { const i = live[k]; s += w[row + i] * inp[i]; }
         out[j] = l === last ? 1 / (1 + Math.exp(-s)) : (s > 0 ? s : 0);
       }
     }
@@ -168,17 +172,14 @@ export class Net {
     for (let l = last; l >= 0; l--) {
       const inp = A[l]; const n = inp.length; const m = A[l + 1].length;
       const gw = G.W[l]; const gb = G.B[l]; const w = this.W[l];
-      const prev = l > 0 ? new Float32Array(n) : null;
+      const prev = l > 0 ? new Float32Array(n) : null; const live = this.live[l]; const c = this.liveN[l];
       for (let j = 0; j < m; j++) {
         const d = delta[j]; if (d === 0) continue;
         gb[j] += d; const row = j * n;
-        for (let i = 0; i < n; i++) {
-          const v = inp[i];
-          if (v !== 0) gw[row + i] += d * v;
-          if (prev) prev[i] += d * w[row + i];
-        }
+        // A unit that is off (ReLU at zero) neither changes these weights nor passes error back.
+        if (prev) for (let k = 0; k < c; k++) { const i = live[k]; gw[row + i] += d * inp[i]; prev[i] += d * w[row + i]; }
+        else for (let k = 0; k < c; k++) { const i = live[k]; gw[row + i] += d * inp[i]; }
       }
-      if (prev) for (let i = 0; i < n; i++) if (inp[i] <= 0) prev[i] = 0; // ReLU
       delta = prev;
     }
     return weight * (p - y) ** 2;
