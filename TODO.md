@@ -22,7 +22,7 @@ Work goes top to bottom. Each item is committed on its own.
 - [x] Edge connectors: A is one sea zone (half circle on each edge); B and C are lanes around the board
 - [x] Confirmed: the "3 + oil" Urals territory touches Ukraine and Turkey
 - [x] Original board: Black Sea and Caspian Sea are open water; Ukraine–Turkey only by strait
-- [ ] Your review of both boards (names, values, oil, compass, capitals, links) and my fixes
+- [ ] Your review of both boards (names, values, oil, compass, capitals, links) and my fixes. Original board fixes so far: islands, UK, Japan, Taiwan, Chile, Philippines, sea links, Central Europe between Germany and Italy. Must finish before neural network training
 
 ## Playable game in the app
 
@@ -44,11 +44,11 @@ Work goes top to bottom. Each item is committed on its own.
    - [x] Check every sea-zone connection line on both boards; any line crossing land gets curved around it (like the Japan bend)
 2. [x] AI opponent to practice against (rule-based first, using the exact odds)
 3. [x] AI vs AI games for playtesting and balance reports
-4. [ ] Online play on separate devices with a room code (needs a small relay service: GitHub Pages can't pass moves between devices)
-   - [ ] Player profiles with Elo ratings, on the same scale as the AI levels (Easy = 1000), so a player's strength can be measured against the AI and the AI matched to them
-   - [ ] Multiplayer rating method: start with pairwise Elo (each game = head-to-head results between every pair of players: the winner beats each other player, tied winners split), because it's simple and matches the AI tournament. Consider Plackett-Luce (models the whole finishing order; the usual recommendation now, e.g. the OpenSkill library) or TrueSkill (Bayesian, also tracks how sure a rating is) once there are enough games. Weight 5-player games half, as in the AI tournament. Sources: arxiv.org/abs/2008.06787, arxiv.org/abs/2401.05451, eprints.whiterose.ac.uk/id/document/2852485
+4. [x] Online play on separate devices with a room code (Firebase: Google sign-in, rooms, cloud backup; working on phones 2026-12-11)
+   - [x] Player profiles with Elo ratings, on the same scale as the AI levels (Easy = 1000), so a player's strength can be measured against the AI and the AI matched to them
+   - [x] Multiplayer rating method (chosen: Plackett-Luce, 5-player games half): start with pairwise Elo (each game = head-to-head results between every pair of players: the winner beats each other player, tied winners split), because it's simple and matches the AI tournament. Consider Plackett-Luce (models the whole finishing order; the usual recommendation now, e.g. the OpenSkill library) or TrueSkill (Bayesian, also tracks how sure a rating is) once there are enough games. Weight 5-player games half, as in the AI tournament. Sources: arxiv.org/abs/2008.06787, arxiv.org/abs/2401.05451, eprints.whiterose.ac.uk/id/document/2852485
 - [x] Search AI (Easy / Medium / Hard = simulated games per move); the Rules option was removed from the Game page
-- [ ] Strength tournament (`node tools/tournament.mjs`, report in reports/strength.md); AI levels: Easy 20, Medium 80, Hard 320 simulated games per move (halved 2026-12-11 for speed), each with an Elo rating shown at setup (targets until measured); tune so each level beats the one below 2 games in 3 (Hard beats Easy ~4 in 5)
+- [ ] Strength tournament, running (judged on the finishing-place level rating: Easy 1000, targets Medium 1120 / Hard 1240; head-to-head tracked for information) (`node tools/tournament.mjs`, report in reports/strength.md); AI levels: Easy 20, Medium 80, Hard 320 simulated games per move (halved 2026-12-11 for speed), each with an Elo rating shown at setup (targets until measured); tune so each level beats the one below 2 games in 3 (Hard beats Easy ~4 in 5)
 - [ ] Neural network (step 2): train on a mix of 1v1 ×3 factions, 1v1 ×4, 3, 4 and 5 players (none above 5); 5-player games count half when scoring
 - [ ] Balance reports from the strongest AI: start locations, spheres, territories, cards (and how situational), strategies, attack tipping point
 - [ ] Stronger AI: smarter naval play and card targets (the simple AI turtles well in the Americas, which may inflate those starts' win rates)
@@ -88,8 +88,8 @@ Card counts read from the sheets:
 
 - [x] Rule-based AI using the exact odds (attack when the odds and the prize are good)
 - [x] Practice mode: play against AI factions in the app
-- [ ] Search AI (Monte Carlo tree search) on top of the engine, with difficulty levels
-- [ ] Optional: learned AI trained by self-play, only if search is not strong enough
+- [x] Search AI on top of the engine, with difficulty levels
+- [ ] Learned AI trained by self-play (approved as step 2: the neural network above)
 
 ## Balance testing
 
