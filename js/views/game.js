@@ -672,7 +672,7 @@ export function createGameView(root) {
       <button data-act="amt-dec" aria-label="One fewer">−</button>
       <input type="number" inputmode="numeric" min="${min}" max="${max}" value="${value}" data-act="amt-set" aria-label="Units">
       <button data-act="amt-inc" aria-label="One more">+</button></div>
-      <button class="link" data-act="amt-max">max ${max}</button>`;
+      ${min < max ? `<button class="link" data-act="amt-min">min ${min}</button> ` : ''}<button class="link" data-act="amt-max">max ${max}</button>`;
   }
 
   function turnButtons() {
@@ -1547,6 +1547,7 @@ export function createGameView(root) {
       case 'amt-inc': amount = (amount ?? 0) + 1; break;
       case 'amt-dec': amount = (amount ?? 0) - 1; break;
       case 'amt-max': amount = Infinity; break;
+      case 'amt-min': amount = -Infinity; break;
       case 'do-move': {
         const t = actionTo(target);
         act({ type: el.dataset.type, from, to: target, units: clamp(amount, t.min, t.max) });
