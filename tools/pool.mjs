@@ -1,7 +1,7 @@
 // Plays many games at once, one per CPU core (all but one by default).
 import { Worker } from 'node:worker_threads';
 import { availableParallelism } from 'node:os';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const SETUPS = {
@@ -27,16 +27,27 @@ export function argsOf(defaults) {
 }
 
 /** Saved lines of a .jsonl file; a line cut off by a sudden stop is skipped. */
-export function readLines(file) {
-  if (!existsSync(file)) return [];
-  const out = [];
-  for (const l of readFileSync(file, 'utf8').split('\n')) { if (l) { try { out.push(JSON.parse(l)); } catch { /* cut off */ } } }
-  return out;
+export function* eachLine(file) {
+  if (!existsSync(file)) return;
+  const fd = openSync(file, 'r'); const buf = Buffer.alloc(1 << 22); let rest = Buffer.alloc(0);
+  const parse = (b) => { try { return JSON.parse(b.toString('utf8')); } catch { return null; } };
+  try {
+    for (let n; (n = readSync(fd, buf)) > 0;) {
+      const all = Buffer.concat([rest, buf.subarray(0, n)]);
+      let from = 0;
+      for (let at; (at = all.indexOf(10, from)) >= 0; from = at + 1) { const o = parse(all.subarray(from, at)); if (o) yield o; }
+      rest = all.subarray(from);
+    }
+    const o = rest.length ? parse(rest) : null; if (o) yield o;
+  } finally { closeSync(fd); }
 }
+export const readLines = (file) => [...eachLine(file)];
+const opened = new Set();
 export function appendLine(file, obj) {
   mkdirSync(dirname(file), { recursive: true });
-  // If the last run was cut off mid-line, start on a fresh line.
-  appendFileSync(file, `${JSON.stringify(obj)}\n`);
+  // If the last run was cut off mid-line, the first write starts on a fresh line.
+  const start = opened.has(file) || !existsSync(file) ? '' : '\n'; opened.add(file);
+  appendFileSync(file, `${start}${JSON.stringify(obj)}\n`);
 }
 
 export const defaultWorkers = () => Math.max(1, availableParallelism() - 1);
