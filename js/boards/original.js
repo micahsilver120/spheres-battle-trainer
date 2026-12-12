@@ -359,6 +359,7 @@ export const LINKS = [
   ["saus", "eau", "coast"],
   ["saus", "nzl", "coast"],
   ["phil", "kor", "coast"],
+  ["phil", "sch", "coast"],
   ["phil", "jap", "coast"],
   ["phil", "twn", "coast"],
 ];

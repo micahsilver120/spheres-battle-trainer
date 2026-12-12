@@ -124,6 +124,10 @@ export const LINK_BENDS = {
           "y": 206
         }
       ]
+    },
+    "phil|sch": {
+      "x": 956,
+      "y": 224
     }
   },
   "updated": {
