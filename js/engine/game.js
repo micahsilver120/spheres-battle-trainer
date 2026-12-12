@@ -12,7 +12,21 @@ export const PRODUCTION_CAP = 49;
 // Each faction has 7 bonus turn cards: oil fields beyond 7 add no more (rulebook, progress chart).
 export const OIL_CAP = 7;
 
-export const cloneState = (s) => structuredClone(s);
+// Game states are plain objects, arrays and values, so a simple copier does the job several
+// times faster than structuredClone (simulations copy the game thousands of times).
+export function cloneState(v) {
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) {
+    const n = v.length; const out = new Array(n);
+    for (let i = 0; i < n; i++) { const x = v[i]; out[i] = x === null || typeof x !== 'object' ? x : cloneState(x); }
+    return out;
+  }
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) return structuredClone(v); // a Map or Set, if one ever turns up
+  const out = {};
+  for (const k in v) { const x = v[k]; out[k] = x === null || typeof x !== 'object' ? x : cloneState(x); }
+  return out;
+}
 
 export function roundsFor(factionCount, variant4 = false) {
   if (factionCount === 4 && variant4) return 6;
@@ -140,7 +154,9 @@ export const ownerOf = (state, id) => state.spaces[id]?.owner ?? null;
 export const unitsOn = (state, id) => state.spaces[id]?.units ?? 0;
 
 export function spacesOf(state, f) {
-  return Object.keys(state.spaces).filter((id) => state.spaces[id].owner === f);
+  const out = []; // a plain loop: this runs thousands of times per simulated game
+  for (const id in state.spaces) if (state.spaces[id].owner === f) out.push(id);
+  return out;
 }
 export const territoriesOf = (state, f) => spacesOf(state, f).filter((id) => getBoard(state.board).SPACES.get(id).kind === 'land');
 

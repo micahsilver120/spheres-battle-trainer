@@ -6,7 +6,7 @@
 // searchAction(state, isAI, { playouts } | { ms }) returns an action like aiAction does.
 import { getBoard } from '../board.js';
 import { createSolver, DEFAULT_RULES } from '../combat.js';
-import { ownerOf, unitsOn, playerOf, mobilizingFaction, territoriesOf } from './game.js';
+import { ownerOf, unitsOn, playerOf, mobilizingFaction, territoriesOf, cloneState } from './game.js';
 import { playerPlaces } from './score.js';
 import { legalActions, applyAction, activeFaction, movable, canAct } from './actions.js';
 import { aiAction, spaceValue, placementScore } from './ai.js';
@@ -52,7 +52,7 @@ function shuffleWith(rand, arr) {
 // A copy of the game as `player` might believe it is: their own hand is real; everyone
 // else's hand, the card deck and the order of the turn deck are reshuffled.
 function guessWorld(state, player, rand) {
-  const s = structuredClone({ ...state, log: [] });
+  const s = cloneState({ ...state, log: [] });
   const c = s.cards;
   const others = Object.keys(c.hands).map(Number).filter((p) => p !== player);
   const pool = shuffleWith(rand, [...c.deck, ...others.flatMap((p) => c.hands[p])]);
@@ -172,7 +172,7 @@ export function searchAction(state, isAI, budget = LEVELS.medium, seed = state.r
     const k = key(a);
     if (seen.has(k)) continue;
     seen.add(k);
-    try { applyAction(structuredClone({ ...state, log: [] }), a); arms.push({ a, n: 0, sum: 0 }); } catch { /* not legal */ }
+    try { applyAction(cloneState({ ...state, log: [] }), a); arms.push({ a, n: 0, sum: 0 }); } catch { /* not legal */ }
   }
   if (arms.length <= 1) return arms[0]?.a ?? d.rule;
   const rand = mulberry(seed);

@@ -1,3 +1,6 @@
 node_modules/
 .DS_Store
 Thumbs.db
+
+# neural network training data (large, stays on this computer)
+data/

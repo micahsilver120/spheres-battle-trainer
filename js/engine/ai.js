@@ -88,8 +88,7 @@ export function placementScore(state, f, id) {
 
 // Play a card if a quick look ahead says it helps (or the card is always useful).
 function tryCards(state, player, kinds, judge = () => true) {
-  for (const o of cardOptions(state, player)) {
-    if (!kinds.includes(o.kind)) continue;
+  for (const o of cardOptions(state, player, kinds)) {
     const params = defaultParams(state, player, o.card.id, o.faction);
     if (!params) continue;
     const action = { type: 'card', player, card: o.card.id, faction: o.faction, ...params };

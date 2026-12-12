@@ -674,9 +674,9 @@ export const CARD_HANDLERS = {
 
 /**
  * Cards a player could play right now, with the faction each would be played for.
- * Only timing is checked; targets are chosen when playing.
+ * Only timing is checked; targets are chosen when playing. kinds: only look at these cards.
  */
-export function cardOptions(state, player) {
+export function cardOptions(state, player, kinds = null) {
   const out = [];
   // Most cards can't be played at any given moment; their refusals are thrown errors, and
   // recording a stack trace for each one made simulations several times slower.
@@ -684,6 +684,7 @@ export function cardOptions(state, player) {
   Error.stackTraceLimit = 0;
   try {
     for (const card of state.cards.hands[player] || []) {
+      if (kinds && !kinds.includes(card.kind)) continue;
       try {
         const faction = windowFor(state, card.kind, player);
         out.push({ card, kind: card.kind, faction });
