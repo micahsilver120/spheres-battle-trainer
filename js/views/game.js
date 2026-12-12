@@ -256,6 +256,7 @@ export function createGameView(root) {
   }
   let joinCode = '';
   let loadError = '';
+  let pendingLoad = null; // a saved game read from a file, waiting for the seat choice
 
   async function hostRoom() {
     const t = transport();
@@ -1001,12 +1002,38 @@ export function createGameView(root) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
-  function loadGameFile(text) {
+  // Read a saved game; the player then picks who is a person and who is the AI (seatsPanel).
+  function readGameFile(text) {
     let data;
     try { data = JSON.parse(text); } catch { throw new Error('That file is not a saved game.'); }
     const gm = data?.game;
     if (data?.format !== GAME_FILE || !gm || !(gm.g || gm.draft)) throw new Error('That file is not a saved game from this site.');
     if (gm.g && (!gm.g.factions || !gm.g.board)) throw new Error('The saved game is incomplete.');
+    const names = gm.g?.playerNames || gm.draft?.names || [];
+    const n = gm.g?.players || gm.draft?.names?.length || (gm.types || []).length;
+    pendingLoad = {
+      gm, from: data.from || '', round: gm.g?.round ?? null,
+      names: Array.from({ length: n }, (_, p) => names[p] || `Player ${p + 1}`),
+      types: Array.from({ length: n }, (_, p) => (gm.types?.[p] === 'ai' ? 'ai' : 'human')),
+      levels: Array.from({ length: n }, (_, p) => gm.levels?.[p] || 'medium'),
+    };
+  }
+  function seatsPanel() {
+    const L = pendingLoad;
+    const rows = L.names.map((nm, p) => `<div class="row"><span><b>${esc(nm)}</b></span><span class="row-r">
+      <span class="seg seg-small">${[['human', 'Person'], ['ai', 'AI']].map(([v, t]) => `<button role="radio" aria-checked="${L.types[p] === v}" data-act="load-type" data-p="${p}" data-v="${v}">${t}</button>`).join('')}</span>
+      ${L.types[p] === 'ai' ? `<select data-act="load-level" data-p="${p}" aria-label="AI strength">${AI_LEVELS.map(([v, t]) => `<option value="${v}"${L.levels[p] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>` : ''}</span></div>`).join('');
+    return `<div class="panel panel-card"><div class="mp-title">Load saved game</div>
+      <p class="fine">Saved from ${esc(L.from || 'a game')}${L.round ? `, round ${L.round}` : ', start-location draft'}. Choose who plays each seat on this device.</p>
+      ${rows}
+      ${L.types.every((t) => t === 'ai') ? '<p class="fine">Every seat is AI: you will watch the game.</p>' : ''}
+      <div class="actions"><button class="btn btn-primary" data-act="load-start">Carry on with this game</button><button class="btn" data-act="load-cancel">Cancel</button></div></div>`;
+  }
+  function loadGameFile() {
+    const { gm, types, levels } = pendingLoad;
+    pendingLoad = null;
+    if (gm.draft) { gm.draft.types = types.slice(); gm.draft.levels = levels.slice(); }
+    gm.types = types; gm.levels = levels;
     clearTimeout(aiTimer); aiTimer = null;
     Object.assign(G, {
       g: gm.g || null, draft: gm.draft || null, colors: gm.colors, info: gm.info || infoDefaults(), types: gm.types, levels: gm.levels,
@@ -1225,7 +1252,8 @@ export function createGameView(root) {
         ${online ? '' : myRoomsPanel()}
         <div class="map-tools"><button class="link" data-act="save-game">Save this game to a file</button><span class="fine"> (load it later as a local game from the New game screen)</span></div>
         <div class="map-tools"><button class="link" data-act="new">${online ? `Step out of this online game (it stays saved; come back with code ${online.code})` : 'Abandon this game and start a new one'}</button></div>`;
-    } else side = G.draft ? draftPanel() + (online ? '' : myRoomsPanel()) + '<div class="map-tools"><button class="link" data-act="save-game">Save this game to a file</button></div>' : online ? lobbyPanel() : setupPanel();
+    } else if (pendingLoad && !online) side = seatsPanel();
+    else side = G.draft ? draftPanel() + (online ? '' : myRoomsPanel()) + '<div class="map-tools"><button class="link" data-act="save-game">Save this game to a file</button></div>' : online ? lobbyPanel() : setupPanel();
 
     const sp = (id) => (g ? g.spaces[id] : null);
     const arrow = g?.phase === 'battle' ? { from: g.battle.from, to: g.battle.to } : (from && target ? { from, to: target } : null);
@@ -1424,6 +1452,12 @@ export function createGameView(root) {
         return;
       }
       case 'save-game': saveGameFile(); return;
+      case 'load-type': pendingLoad.types[Number(el.dataset.p)] = el.dataset.v; break;
+      case 'load-cancel': pendingLoad = null; break;
+      case 'load-start':
+        if (G.g && G.g.phase !== 'over' && !confirm('Replace the game on this device with the saved one?')) return;
+        loadGameFile();
+        break;
       case 'export-games': {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }));
@@ -1577,11 +1611,11 @@ export function createGameView(root) {
     if (a === 'amt-set') { amount = parseInt(e.target.value, 10) || 0; render(); }
   });
   root.addEventListener('change', (e) => {
+    if (e.target.dataset?.act === 'load-level') { pendingLoad.levels[Number(e.target.dataset.p)] = e.target.value; return; }
     if (e.target.dataset?.act !== 'load-game') return;
     const file = e.target.files?.[0];
     if (!file) return;
-    if (G.g && G.g.phase !== 'over' && !confirm('Replace the game on this device with the saved one?')) return;
-    file.text().then((text) => { loadGameFile(text); loadError = ''; }).catch((err) => { loadError = err.message; }).finally(() => render());
+    file.text().then((text) => { readGameFile(text); loadError = ''; }).catch((err) => { loadError = err.message; }).finally(() => render());
   });
   root.addEventListener('input', (e) => {
     if (e.target.dataset.act === 'online-code') joinCode = cleanCode(e.target.value);
