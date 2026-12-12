@@ -63,6 +63,9 @@ export function createGameView(root) {
   }
   let G = state.game; // while in an online room, G is the room's game instead (see enterRoom)
   let undo = []; // earlier states this session
+  let redo = []; // states undone in a game against the AI, newest last
+  let aiActing = false;
+  // One person against the AI on this device: undo and redo as far as you like (the game is then not rated).
   let from = null; // selected source space
   let target = null; // selected target space
   let amount = null; // unit count for a move, annex or move-in
@@ -128,7 +131,7 @@ export function createGameView(root) {
     online.unsub = t.watch(room.code, (r) => applyRoom(r));
     sessionStorage.setItem('soi-online-room', room.code);
     rememberRoom(room);
-    viewer = seat; undo = []; resetSelection(); cardPlay = null;
+    viewer = seat; undo = []; redo = []; resetSelection(); cardPlay = null;
     applyRoom(room);
   }
 
@@ -140,7 +143,7 @@ export function createGameView(root) {
     G = localG || state.game;
     localG = null;
     sessionStorage.removeItem('soi-online-room');
-    viewer = null; undo = []; resetSelection(); cardPlay = null;
+    viewer = null; undo = []; redo = []; resetSelection(); cardPlay = null;
   }
 
   // A newer version of the room arrived: take its game.
@@ -315,6 +318,8 @@ export function createGameView(root) {
   }
   function resetSelection() { from = null; target = null; amount = null; attDice = null; defDice = null; passPlace = false; }
 
+  const practice = () => !online && (G.types || []).includes('ai') && humans().length === 1;
+
   // Apply an engine action. Returns false (and shows the reason) if it is not allowed.
   function act(action) {
     const g = G.g;
@@ -328,7 +333,11 @@ export function createGameView(root) {
     }
     error = '';
     G.rec?.actions.push(action); // every game is kept, move by move (see profiles.js)
-    if (NO_UNDO.has(action.type)) undo = [];
+    if (practice()) {
+      // Each of your decisions is a step back; the AI's moves in between are rewound with it.
+      if (!aiActing) { undo.push({ s: before, n: recLength }); if (undo.length > 5000) undo.shift(); }
+      redo = [];
+    } else if (NO_UNDO.has(action.type)) undo = [];
     else { undo.push({ s: before, n: recLength }); if (undo.length > MAX_UNDO) undo.shift(); }
     persist();
     return true;
@@ -478,7 +487,8 @@ export function createGameView(root) {
       G.types = d.types || d.names.map(() => 'human');
       G.levels = d.levels || d.names.map(() => 'medium');
       G.draft = null;
-      undo = [];
+      G.unrated = false;
+      undo = []; redo = [];
       resetSelection();
     }
     persist();
@@ -1040,15 +1050,15 @@ export function createGameView(root) {
       rec: null, result: null, imported: true, humanWindow: null, passes: null, ready: null,
     });
     G.setup = { ...G.setup, board: (gm.g || gm.draft).board, players: (gm.types || []).length || G.setup.players };
-    thinking = null; undo = []; resetSelection(); cardPlay = null; dealPick = null; viewer = null; error = '';
+    thinking = null; undo = []; redo = []; resetSelection(); cardPlay = null; dealPick = null; viewer = null; error = '';
     persist();
   }
 
   function finishGame() {
     const g = G.g;
     if (!g || g.phase !== 'over' || G.result) return;
-    if (G.imported && !online) {
-      // A game loaded from a file isn't rated (it may also finish online and be rated there).
+    if ((G.imported || G.unrated) && !online) {
+      // A game loaded from a file isn't rated (it may also finish online and be rated there), nor one with moves taken back against the AI.
       const { place } = playerPlaces(g);
       G.result = Array.from({ length: g.players }, (_, p) => ({ player: p, name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? (G.levels?.[p] || 'medium') : null, place: place[p], before: null, after: null }));
       persist();
@@ -1070,7 +1080,7 @@ export function createGameView(root) {
     const untracked = (G.result || []).some((r) => r.type === 'human' && r.after == null);
     return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(g.winner.summary)}</b>${g.bonusRound ? ` after ${g.bonusRound} bonus round${g.bonusRound === 1 ? '' : 's'}` : ''}</p>
       ${rows ? `<table class="result-table"><tr><th>Place</th><th>Player</th><th class="num">Rating</th></tr>${rows}</table>` : ''}
-      ${G.imported && !online ? '<p class="fine">This game was loaded from a file, so it is not rated.</p>' : untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
+      ${G.imported && !online ? '<p class="fine">This game was loaded from a file, so it is not rated.</p>' : G.unrated && !online ? '<p class="fine">Moves were taken back in this game, so it is not rated.</p>' : untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
       <p class="fine">This game is saved on this device${G.result ? '' : ' (saving…)'}${currentUser() ? ' and backed up to your account' : ''}.</p>
       <div class="actions">${online ? '<button class="btn btn-primary" data-act="online-leave">Leave the room</button>' : '<button class="btn btn-primary" data-act="new">New game</button>'}</div></div>`;
   }
@@ -1261,7 +1271,8 @@ export function createGameView(root) {
       <div class="game-layout">
         <div class="game-board">
           <div class="map-toolbar">
-            ${g ? `<button class="btn btn-small" data-act="undo" ${undo.length ? '' : 'disabled'}>Undo</button>` : ''}
+            ${g ? `<button class="btn btn-small" data-act="undo" ${undo.length && g.phase !== 'over' ? '' : 'disabled'}>Undo${practice() && undo.length ? ` (${undo.length})` : ''}</button>` : ''}
+            ${g && practice() ? `<button class="btn btn-small" data-act="redo" ${redo.length && g.phase !== 'over' ? '' : 'disabled'}>Redo${redo.length ? ` (${redo.length})` : ''}</button>` : ''}
             ${(G.types || G.draft?.types || []).includes('ai') ? `<span class="fine">AI speed</span><div class="seg seg-small">${AI_SPEEDS.map((x, i) => `<button role="radio" aria-checked="${i === (G.aiSpeed ?? 1)}" data-act="ai-speed" data-i="${i}">${x.label}</button>`).join('')}</div>` : ''}
             <span class="fine">Zoom</span>
             <div class="seg seg-small">${ZOOMS.map((z, i) => `<button role="radio" aria-checked="${i === (G.zoom || 0)}" data-act="zoom" data-z="${i}">${z}×</button>`).join('')}</div>
@@ -1309,7 +1320,7 @@ export function createGameView(root) {
     if (!g || g.phase === 'over' || cardPlay || g.cards.deal || needMobWindow(g)) return null;
     if (awaitingDraw(g)) {
       if (!online && (!(G.types || []).includes('ai') || humans().length >= 2)) return null;
-      return () => { activeFaction(g); G.rec?.actions.push({ type: 'draw' }); undo = []; persist(); };
+      return () => { activeFaction(g); G.rec?.actions.push({ type: 'draw' }); if (!practice()) undo = []; persist(); };
     }
     if (g.phase === 'battle' && !g.stack.length) {
       const b = g.battle;
@@ -1366,12 +1377,13 @@ export function createGameView(root) {
 
   function aiAct(action) {
     const g = G.g;
-    if (act(action)) { undo = []; return; }
+    aiActing = true;
+    try { if (act(action)) { if (!practice()) undo = []; return; } } finally { aiActing = false; }
     // Should not happen; keep the game moving and say why in the console.
     console.warn('AI action refused:', action, error);
     error = '';
     for (const fallback of [{ type: 'resolveCard' }, { type: 'resolve' }, { type: 'endTurn' }, { type: 'pass' }, { type: 'stop' }]) {
-      if (act(fallback)) { undo = []; return; }
+      if (act(fallback)) { if (!practice()) undo = []; return; }
     }
     error = 'The AI got stuck; use Undo or play on for it.';
     void g;
@@ -1484,14 +1496,29 @@ export function createGameView(root) {
           break;
         }
         if (g && g.phase !== 'over' && !confirm('Abandon this game?')) return;
-        clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; G.levels = null; G.rec = null; G.result = null; thinking = null; undo = []; resetSelection(); cardPlay = null; viewer = null; persist();
+        clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; G.levels = null; G.rec = null; G.result = null; thinking = null; undo = []; redo = []; resetSelection(); cardPlay = null; viewer = null; persist();
         break;
       case 'undo':
-        if (undo.length) {
+        if (undo.length && g?.phase !== 'over') {
           const u = undo.pop();
+          if (practice()) {
+            redo.push({ s: G.g, actions: G.rec ? G.rec.actions.slice(u.n) : [] });
+            clearTimeout(aiTimer); aiTimer = null; thinking = null; // an AI move being worked out is dropped
+            G.unrated = true;
+          }
           G.g = u.s;
           if (G.rec) G.rec.actions.length = u.n;
-          resetSelection(); cardPlay = null; error = ''; persist();
+          resetSelection(); cardPlay = null; dealPick = null; error = ''; persist();
+        }
+        break;
+      case 'redo':
+        if (redo.length && practice()) {
+          const r = redo.pop();
+          undo.push({ s: G.g, n: G.rec?.actions.length ?? 0 });
+          clearTimeout(aiTimer); aiTimer = null; thinking = null;
+          G.g = r.s;
+          if (G.rec) G.rec.actions.push(...r.actions);
+          resetSelection(); cardPlay = null; dealPick = null; error = ''; persist();
         }
         break;
       case 'draw':
