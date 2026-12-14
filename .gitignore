@@ -8,3 +8,5 @@ models/*.part.json
 models/t-*
 models/trial*
 models/r[0-9]*.json
+models/b[0-9]*.json
+models/tiny*

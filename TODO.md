@@ -52,7 +52,8 @@ Work goes top to bottom. Each item is committed on its own.
 - [x] Neural network tools built 2026-12-12: run `node tools/learn.mjs` (see TRAINING.md). First network `models/neural-v1.json`: 21 of 28 against Hard, 1v1
 - [x] Neural AI in the app as a level above Hard (original board only; Elo ~1320 is an estimate)
 - [x] Training rounds run 2026-12-14: nothing clearly beat `models/neural-v1.json`, so the app keeps it (results in TRAINING.md)
-- [ ] Rating Neural: 300 tournament games started 2026-12-14 (`node tools/tournament.mjs --games 300`)
+- [x] Neural rated by the tournament 2026-12-14: 1218 (Hard 1193); strong 1v1 and 5 players, average with 4
+- [ ] New training run going (`node tools/learn.mjs`, see TRAINING.md); then put the best network in the app and rate it
 - [ ] Neural network (step 2), waiting for the training run: train on a mix of 1v1 ×3 factions, 1v1 ×4, 3, 4 and 5 players (none above 5); 5-player games count half when scoring
 - [ ] Balance reports from the strongest AI: start locations, spheres, territories, cards (and how situational), strategies, attack tipping point
 - [ ] Stronger AI: smarter naval play and card targets (the simple AI turtles well in the Americas, which may inflate those starts' win rates)
@@ -121,7 +122,7 @@ Card counts read from the sheets:
 - [x] Reports: win rate by start location, sphere, faction count and board
 - [ ] Reports: how often each sphere is taken, average game length, card impact
 - [ ] Reports: strategy profile of winners (attacks per turn, sea moves, sphere timing, cards held)
-- [ ] Reports: card power and situational scores, attack cost vs reward by situation
+- [ ] (data now saved with every training game, see tools/track.mjs) Reports: card power and situational scores, attack cost vs reward by situation
 - [x] Reports: value of each space, with suggested production / oil / point-of-interest tweaks
 - [x] Compare the original and updated boards
 - [ ] Try rule changes (production table, turn deck, special dice) and compare results
