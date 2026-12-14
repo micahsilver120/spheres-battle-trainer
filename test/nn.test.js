@@ -22,6 +22,34 @@ test('network features: fixed length, and a saved snapshot gives the same input 
   }
 });
 
+test('network inputs, version 2: the same first inputs as version 1, and rivals kept apart', () => {
+  const g = playSome(newGame({ players: [0, 1, 2, 3, 0, 1, 2, 3], seed: 9 }), 200);
+  const v1 = features(g, 2, 1); const v2 = features(g, 2);
+  assert.equal(v1.length, featureCount('original', 1));
+  assert.deepEqual([...v2.subarray(0, v1.length)], [...v1]);
+  // Every owned space is on exactly one side's map.
+  const n = Object.values(g.spaces).filter((s) => s.units > 0 && s.owner !== null).length;
+
+  assert.ok([...v2.subarray(v1.length)].filter((x) => x !== 0).length >= n);
+  // Seat numbers don't matter: renaming the players gives each the same view.
+  const h = structuredClone(g); const to = [2, 0, 3, 1];
+  for (const f of h.factions) f.player = to[f.player];
+  h.cards.hands = Object.fromEntries(to.map((q, p) => [q, g.cards.hands[p]]));
+  for (let p = 0; p < 4; p++) assert.deepEqual([...features(h, to[p])], [...features(g, p)]);
+});
+
+test('network: growing it, or giving it only the non-zero inputs, keeps its answers', () => {
+  const g = playSome(newGame({ players: [0, 1, 2, 0, 1, 2], seed: 3 }), 150);
+  const small = new Net([featureCount('original', 1), 12, 6, 1], 2); small.version = 1;
+  const big = small.grow([featureCount('original'), 20, 6, 1]);
+  for (const p of [0, 1, 2]) {
+    const want = small.forward(features(g, p, 1)); const x = features(g, p);
+    assert.ok(Math.abs(big.forward(x) - want) < 1e-6);
+    const idx = []; const val = []; x.forEach((q, i) => { if (q) { idx.push(i); val.push(q); } });
+    assert.equal(big.forward({ idx, val }), big.forward(x));
+  }
+});
+
 test('network: training lowers the error on a simple pattern, and saving keeps its answers', () => {
   const net = new Net([4, 8, 4, 1], 3);
   const adam = new Adam(net, 0.01);
@@ -52,7 +80,7 @@ test('the network the app plays with loads, and fits the original board', async 
   const { readFileSync } = await import('node:fs');
   const { NEURAL_NET, levelOnBoard } = await import('../js/engine/search.js');
   const net = Net.fromJSON(JSON.parse(readFileSync(new URL(`../${NEURAL_NET}`, import.meta.url), 'utf8')));
-  assert.equal(net.sizes[0], featureCount('original'));
+  assert.equal(net.sizes[0], featureCount('original', net.version));
   assert.equal(levelOnBoard('nn', 'original'), 'nn');
   assert.equal(levelOnBoard('nn', 'updated'), 'high'); // not trained on that board
 });

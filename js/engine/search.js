@@ -179,6 +179,7 @@ export function searchAction(state, isAI, budget = LEVELS.medium, seed = state.r
     try { applyAction(cloneState({ ...state, log: [] }), a); arms.push({ a, n: 0, sum: 0 }); } catch { /* not legal */ }
   }
   if (arms.length <= 1) return arms[0]?.a ?? d.rule;
+  const tried = arms;
   const rand = mulberry(seed);
   const started = Date.now();
   const one = (arm) => {
@@ -206,15 +207,20 @@ export function searchAction(state, isAI, budget = LEVELS.medium, seed = state.r
     if (used >= total) break;
     arms = arms.slice(0, Math.max(1, Math.ceil(arms.length / 2)));
   }
+  // For training: what each option turned out to be worth to this player.
+  if (budget.report) Object.assign(budget.report, { player: d.player, value: arms[0].sum / arms[0].n, options: tried.map((x) => ({ action: x.a, value: x.sum / x.n, looks: x.n })) });
   return arms[0].a;
 }
 
-/** One step of play for a mix of AI levels: levelOf(player) → 'rules' | 'low' | 'medium' | 'high'. */
-export function mixedAction(state, isAI, levelOf, useTime = false) {
+/**
+ * One step of play for a mix of AI levels: levelOf(player) → 'rules' | 'low' | 'medium' | 'high' | 'nn'.
+ * extra changes the search budget (training uses { playouts, report }).
+ */
+export function mixedAction(state, isAI, levelOf, useTime = false, extra = null) {
   const p = state.phase === 'actions' && state.turn ? playerOf(state, state.turn.faction)
     : state.phase === 'mobilize' ? playerOf(state, mobilizingFaction(state)) : null;
   const level = p === null ? 'rules' : levelOf(p) || 'rules';
   if (level === 'rules' || !LEVELS[level]?.playouts) return aiAction(state, isAI);
   const L = LEVELS[level];
-  return searchAction(state, isAI, { ...(useTime ? { ms: L.ms } : { playouts: L.playouts }), depth: L.depth });
+  return searchAction(state, isAI, { ...(useTime ? { ms: L.ms } : { playouts: L.playouts }), depth: L.depth, ...extra });
 }

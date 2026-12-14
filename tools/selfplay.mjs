@@ -1,5 +1,8 @@
 // Makes training games for the neural network: an AI level plays itself in every setup, and a
-// sample of positions from each game is saved with how each player finished.
+// sample of positions from each game is saved with how each player finished. When the neural AI
+// plays, its own estimates are saved too: what each side was worth as the game went on (vals), and
+// what each option it weighed up would have led to (opts). Those are averages over many simulated
+// games, so they say far more than one final result that also depends on the dice.
 //
 //   node tools/selfplay.mjs --games 1000                          Medium plays itself
 //   node tools/selfplay.mjs --games 20000 --level rules           the rule AI: weaker, 100x faster
@@ -16,14 +19,18 @@ const IDS = Object.keys(SETUPS);
 // Share of decisions whose position is saved. Rule AI games are so quick (80 a second or so)
 // that it pays to take few positions from each of very many games.
 const sampleRate = (level) => (level === 'rules' ? 0.025 : 0.1);
+// The neural AI thinks hard about one decision in four, and only those estimates are saved. The
+// others are quick, so the games go faster without making what is learned less exact.
+const FULL = { share: 0.25, playouts: 240 }; const QUICK = 60;
+const OPTIONS_RATE = 0.3; // share of the hard decisions whose options are saved
 const EXPLORE = 0.08; // share of decisions left to the plain rule AI, for more varied games
 
 async function workerMain() {
-  const { newGame, applyAction, activeFaction, aiAction } = await import('../js/engine/index.js');
-  const { mixedAction, outcome, LEVELS } = await import('../js/engine/search.js');
-  LEVELS.nn.playouts = 160; // fewer looks than in real play: many quick games teach more
+  const { newGame, applyAction, activeFaction, aiAction, cloneState } = await import('../js/engine/index.js');
+  const { mixedAction, outcome } = await import('../js/engine/search.js');
   const { snapshot, Net, setValueNet } = await import('../js/engine/nn.js');
   if (workerData.model) setValueNet(Net.fromJSON(JSON.parse(readFileSync(workerData.model, 'utf8'))));
+  const { tracker } = await import('./track.mjs');
   const all = () => true;
   parentPort.on('message', (plan) => {
     const t0 = Date.now();
@@ -32,16 +39,34 @@ async function workerMain() {
       const g = newGame({ players: Array.from({ length: F }, (_, f) => f % P), seed: plan.seed });
       let x = (plan.seed * 2654435761) >>> 0;
       const rand = () => { x = (x + 0x6d2b79f5) >>> 0; let t = Math.imul(x ^ (x >>> 15), x | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-      const pos = [];
+      const track = tracker(g);
+      const apply = (a) => { track.before(a); applyAction(g, a); track.after(a); };
+      const pos = []; const vals = []; const opts = []; const neural = workerData.level === 'nn';
+      const round = (q) => Math.round(q * 1000) / 1000;
+      const calm = (s) => !s.stack.length && s.phase !== 'battle'; // the network only judges settled positions
       for (let n = 0; n < 200000 && g.phase !== 'over'; n++) {
         if (g.phase === 'actions' && !g.turn && !g.stack.length) { activeFaction(g); continue; }
-        const settled = !g.stack.length && g.phase !== 'battle';
-        if (settled && rand() < sampleRate(workerData.level)) pos.push(snapshot(g));
-        applyAction(g, rand() < EXPLORE ? aiAction(g, all) : mixedAction(g, all, () => workerData.level));
+        if (calm(g) && rand() < sampleRate(workerData.level)) pos.push({ ...snapshot(g), k: n });
+        if (rand() < EXPLORE) { apply(aiAction(g, all)); continue; }
+        if (!neural) { apply(mixedAction(g, all, () => workerData.level)); continue; }
+        const full = rand() < FULL.share; const report = {};
+        const a = mixedAction(g, all, () => 'nn', false, full ? { playouts: FULL.playouts, report } : { playouts: QUICK });
+        if (report.options) {
+          vals.push([n, report.player, round(report.value)]);
+          if (rand() < OPTIONS_RATE) {
+            const list = [];
+            for (const q of report.options) {
+              const s = cloneState({ ...g, log: [] }); applyAction(s, q.action);
+              if (calm(s) && s.phase !== 'over') list.push([snapshot(s), round(q.value), q.looks]);
+            }
+            if (list.length > 1) opts.push({ p: report.player, o: list });
+          }
+        }
+        apply(a);
       }
       if (g.phase !== 'over') throw new Error('game did not finish');
       parentPort.postMessage({ i: plan.i, setup: plan.setup, level: workerData.level, secs: Math.round((Date.now() - t0) / 100) / 10,
-        out: Array.from({ length: P }, (_, p) => Math.round(outcome(g, p) * 1000) / 1000), pos });
+        out: Array.from({ length: P }, (_, p) => round(outcome(g, p))), track: track.done(), pos, ...(neural ? { vals, opts } : {}) });
     } catch (e) { parentPort.postMessage({ i: plan.i, error: String(e?.stack || e) }); }
   });
 }

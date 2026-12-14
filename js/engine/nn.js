@@ -5,8 +5,11 @@
 // first, so 0 to 2. Features are always from one player's point of view ("mine" vs "theirs"),
 // so one saved position gives one training sample per player, and colours/seats don't matter.
 import { getBoard } from '../board.js';
+import { CARD_KINDS } from './card-types.js';
 
-export const FEATURE_VERSION = 1;
+// Version 1: all of a player's factions together, against all opponents together.
+// Version 2: the same inputs first, then every side apart (see sidesOf). Both can be used.
+export const FEATURE_VERSION = 2;
 export const VALUE_MAX = 2;
 
 const layouts = new Map();
@@ -19,15 +22,19 @@ function layout(board) {
     const sphereOf = new Map();
     spheres.forEach((list, k) => list.forEach((id) => sphereOf.set(id, k)));
     const space = ids.map((id) => B.SPACES.get(id));
-    layouts.set(board, { ids, index, spheres, sphereOf, space });
+    const near = ids.map((id) => B.neighbors(id).map((n) => index.get(n)).filter((n) => n !== undefined));
+    layouts.set(board, { ids, index, spheres, sphereOf, space, near });
   }
   return layouts.get(board);
 }
 
 const GLOBALS = 35;
-export function featureCount(board = 'original') {
+const SIDES = 6; // my lead faction, my others, top rival's lead, top rival's others, second rival, other rivals
+const PER_SIDE = 15; const EXTRA = 5;
+export function featureCount(board = 'original', version = FEATURE_VERSION) {
   const L = layout(board);
-  return L.ids.length * 2 + L.spheres.length * 2 + GLOBALS;
+  const v1 = L.ids.length * 2 + L.spheres.length * 2 + GLOBALS;
+  return version === 1 ? v1 : v1 + SIDES * (L.ids.length + L.spheres.length + PER_SIDE) + EXTRA + 1 + CARD_KINDS.length;
 }
 
 /** The parts of a game the network looks at, small enough to save thousands of them. */
@@ -41,7 +48,7 @@ export function snapshot(state) {
   return {
     b: state.board, r: state.round, R: state.rounds, x: state.bonusRound || 0, ph: state.phase,
     n: state.players, f: state.factions.map((q) => q.player), s: spaces, c: { ...state.cardHolder },
-    h: hands, d: Array.isArray(state.deck) ? state.deck.slice() : null, t: state.turn?.faction ?? null,
+    h: hands, hk: hands.map((_, p) => (state.cards?.hands?.[p] || []).map((c) => c.kind)), d: Array.isArray(state.deck) ? state.deck.slice() : null, t: state.turn?.faction ?? null,
   };
 }
 
@@ -49,22 +56,23 @@ export function snapshot(state) {
 function view(v) {
   if (v.f && v.s) {
     return { board: v.b, round: v.r, rounds: v.R, bonus: v.x, phase: v.ph, players: v.n, owners: v.f,
-      spaces: v.s, compact: true, holder: v.c, hands: v.h, deck: v.d, turn: v.t };
+      spaces: v.s, compact: true, holder: v.c, hands: v.h, kinds: v.hk || null, deck: v.d, turn: v.t };
   }
   return {
     board: v.board, round: v.round, rounds: v.rounds, bonus: v.bonusRound || 0, phase: v.phase,
     players: v.players, owners: v.factions.map((q) => q.player), spaces: v.spaces, compact: false,
     holder: v.cardHolder, hands: Array.from({ length: v.players }, (_, p) => v.cards?.hands?.[p]?.length ?? 0),
+    kinds: Array.from({ length: v.players }, (_, p) => (v.cards?.hands?.[p] || []).map((c) => c.kind)),
     deck: Array.isArray(v.deck) ? v.deck : null, turn: v.turn?.faction ?? null,
   };
 }
 
 /** The network's input for `player` in a position (a game state or a snapshot). */
-export function features(position, player) {
+export function features(position, player, version = FEATURE_VERSION) {
   const v = view(position);
   const L = layout(v.board);
   const nf = v.owners.length;
-  const x = new Float32Array(L.ids.length * 2 + L.spheres.length * 2 + GLOBALS);
+  const x = new Float32Array(featureCount(v.board, version));
   const units = new Float64Array(nf); const prod = new Float64Array(nf); const oil = new Float64Array(nf);
   const caps = new Float64Array(nf); const terr = new Float64Array(nf); const cards = new Float64Array(nf);
   const inSphere = Array.from({ length: nf }, () => new Uint8Array(L.spheres.length));
@@ -123,14 +131,90 @@ export function features(position, player) {
   push((v.hands[player] || 0) / 5); push(mx((p) => v.hands[p] || 0) / 5);
   push(total(deckOf, player) / 10); push(mx((p) => total(deckOf, p)) / 10);
   push(v.turn !== null && v.turn !== undefined && v.owners[v.turn] === player ? 1 : 0);
+  if (version > 1) o = sidesOf(x, o, { v, L, player, units, prod, oil, caps, terr, cards, spheres, inSphere, deckOf });
   if (o !== x.length) throw new Error(`feature count ${o}, expected ${x.length}`);
   return x;
+}
+
+// Version 2: who holds what, side by side. A player finishes by their best faction, so that one
+// is kept apart from their others, and the rivals are kept apart from each other, strongest first.
+function sidesOf(x, at, q) {
+  const { v, L, player } = q;
+  let o = at; const nf = v.owners.length; const P = v.players; const nIds = L.ids.length;
+  const key = (f) => q.spheres[f] * 1e4 + q.caps[f] * 100 + q.cards[f]; // the rulebook's scoring order
+  const byPlayer = Array.from({ length: P }, () => []);
+  for (let f = 0; f < nf; f++) byPlayer[v.owners[f]].push(f);
+  for (const list of byPlayer) list.sort((a, b) => key(b) - key(a) || q.prod[b] - q.prod[a] || q.units[b] - q.units[a]);
+  // Finishing order if the game ended now: best faction first, then the next best.
+  const cmp = (p, r) => { // negative: p is ahead of r
+    const a = byPlayer[p]; const b = byPlayer[r];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (b[i] === undefined ? -1 : key(b[i])) - (a[i] === undefined ? -1 : key(a[i])); if (d) return d; }
+    return 0;
+  };
+  const rivals = []; let ahead = 0; let level = 0;
+  for (let p = 0; p < P; p++) if (p !== player) { rivals.push(p); const d = cmp(p, player); if (d < 0) ahead++; else if (d === 0) level++; }
+  rivals.sort((a, b) => cmp(a, b) || q.prod[byPlayer[b][0]] - q.prod[byPlayer[a][0]] || a - b);
+  const side = new Int8Array(nf);
+  byPlayer[player].forEach((f, i) => { side[f] = i ? 1 : 0; });
+  rivals.forEach((p, k) => byPlayer[p].forEach((f, i) => { side[f] = k === 0 ? (i ? 3 : 2) : k === 1 ? 4 : 5; }));
+
+  const owner = new Int8Array(nIds).fill(-1); const army = new Float64Array(nIds);
+  for (const id in v.spaces) {
+    const sp = v.spaces[id]; const i = L.index.get(id);
+    const f = v.compact ? sp[0] : sp?.owner; const u = v.compact ? sp[1] : sp?.units;
+    if (i === undefined || f === null || f === undefined || !(u > 0)) continue;
+    owner[i] = f; army[i] = u; x[o + side[f] * nIds + i] = Math.min(u, 30) / 10;
+  }
+  o += SIDES * nIds;
+
+  const S = L.spheres.length;
+  const sums = Array.from({ length: SIDES }, () => new Float64Array(PER_SIDE));
+  // In danger: a rival next door could attack with more units than stand here.
+  const shaky = Array.from({ length: nf }, () => new Uint8Array(S));
+  for (let i = 0; i < nIds; i++) {
+    const f = owner[i]; if (f < 0) continue;
+    let most = 0; let open = 0;
+    for (const n of L.near[i]) {
+      const g = owner[n];
+      if (g < 0) open++; else if (v.owners[g] !== v.owners[f]) most = Math.max(most, army[n] - 1);
+    }
+    const t = sums[side[f]]; const info = L.space[i];
+    if (open) t[14] += 1 / 10;
+    if (most <= army[i]) continue;
+    t[9] += 1 / 10;
+    if (info.kind !== 'land') continue;
+    t[10] += (info.value || 0) / 20; if (info.capital) t[11] += 1 / 3;
+    const k = L.sphereOf.get(L.ids[i]); if (k !== undefined) shaky[f][k] = 1;
+  }
+  for (let f = 0; f < nf; f++) {
+    const t = sums[side[f]]; const top = (j, val) => { t[j] = Math.max(t[j], val); };
+    top(0, q.spheres[f] / 3); top(1, q.caps[f] / 4); top(2, q.cards[f] / 3);
+    t[3] += q.prod[f] / 40; t[4] += q.oil[f] / 7; t[5] += q.units[f] / 40; t[6] += q.terr[f] / 15;
+    t[7] += q.deckOf[f] / 4; if (v.turn === f) t[8] = 1;
+    for (let k = 0; k < S; k++) {
+      const len = L.spheres[k].length; const c = q.inSphere[f][k];
+      x[o + side[f] * S + k] = Math.max(x[o + side[f] * S + k], c / len);
+      if (c === len && shaky[f][k]) t[12] += 1 / 2;
+      if (c === len - 1 && c > 0) t[13] += 1 / 2;
+    }
+  }
+  o += SIDES * S;
+  for (const t of sums) for (let j = 0; j < PER_SIDE; j++) x[o++] = t[j];
+  // The result if the game ended now, on the network's own scale, and how far the leaders are apart.
+  const n = P; const place = ahead + 1 + level / 2;
+  x[o++] = n > 1 ? (n - place) / (n - 1) : 1; x[o++] = ahead === 0 ? 1 / (level + 1) : 0;
+  const gap = (fn) => fn(byPlayer[player][0]) - fn(byPlayer[rivals[0]]?.[0] ?? byPlayer[player][0]);
+  x[o++] = gap((f) => q.spheres[f]) / 3; x[o++] = gap((f) => q.caps[f]) / 4; x[o++] = gap((f) => q.prod[f]) / 30;
+  // Which special cards I hold (never anyone else's). Games saved before 2026-12-14 don't say.
+  x[o++] = v.kinds ? 1 : 0;
+  for (const kind of v.kinds?.[player] || []) x[o + CARD_KINDS.indexOf(kind)] += 1 / 2;
+  return o + CARD_KINDS.length;
 }
 
 // ----- the network: two hidden layers, ReLU, one sigmoid output (0..1 = value / VALUE_MAX) -----
 export class Net {
   constructor(sizes, seed = 1) {
-    this.sizes = sizes;
+    this.sizes = sizes; this.version = FEATURE_VERSION;
     let t = seed >>> 0;
     const rand = () => { t = (t + 0x6d2b79f5) >>> 0; let x = Math.imul(t ^ (t >>> 15), t | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
     const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand());
@@ -146,9 +230,10 @@ export class Net {
     this.live = sizes.map((s) => new Int32Array(s)); this.liveN = sizes.map(() => 0);
   }
 
-  /** Output 0..1 for one input. */
+  /** Output 0..1 for one input: all the numbers, or { idx, val } with only those that aren't zero. */
   forward(x) {
-    const A = this.acts; A[0].set(x);
+    const A = this.acts;
+    if (x.idx) { A[0].fill(0); for (let i = 0; i < x.idx.length; i++) A[0][x.idx[i]] = x.val[i]; } else A[0].set(x);
     const last = this.W.length - 1;
     for (let l = 0; l <= last; l++) {
       const inp = A[l]; const out = A[l + 1]; const w = this.W[l]; const b = this.B[l];
@@ -185,15 +270,32 @@ export class Net {
     return weight * (p - y) ** 2;
   }
 
+  /**
+   * A bigger network that gives exactly the same answers: new inputs and new units start
+   * without influence, and training decides how to use them.
+   */
+  grow(sizes, seed = 1) {
+    const big = new Net(sizes, seed); const last = this.W.length - 1;
+    if (sizes.length !== this.sizes.length || sizes.some((s, l) => s < this.sizes[l])) throw new Error(`cannot grow ${this.sizes} to ${sizes}`);
+    for (let l = 0; l <= last; l++) {
+      const a = this.sizes[l]; const b = this.sizes[l + 1]; const A = sizes[l];
+      for (let j = 0; j < b; j++) {
+        for (let i = 0; i < A; i++) big.W[l][j * A + i] = i < a ? this.W[l][j * a + i] : 0;
+        big.B[l][j] = this.B[l][j];
+      }
+    }
+    return big;
+  }
+
   toJSON(meta = {}) {
     const r = (a) => Array.from(a, (v) => Math.round(v * 1e5) / 1e5);
-    return { kind: 'soi-value-net', featureVersion: FEATURE_VERSION, sizes: this.sizes, W: this.W.map(r), B: this.B.map(r), ...meta };
+    return { kind: 'soi-value-net', featureVersion: this.version, sizes: this.sizes, W: this.W.map(r), B: this.B.map(r), ...meta };
   }
 
   static fromJSON(o) {
     if (o.kind !== 'soi-value-net') throw new Error('not a value network file');
-    if (o.featureVersion !== FEATURE_VERSION) throw new Error(`network made for feature version ${o.featureVersion}, this code uses ${FEATURE_VERSION}: train it again`);
-    const n = new Net(o.sizes);
+    if (!(o.featureVersion >= 1 && o.featureVersion <= FEATURE_VERSION)) throw new Error(`network made for feature version ${o.featureVersion}, this code knows 1 to ${FEATURE_VERSION}`);
+    const n = new Net(o.sizes); n.version = o.featureVersion;
     o.W.forEach((w, l) => n.W[l].set(w)); o.B.forEach((b, l) => n.B[l].set(b));
     return n;
   }
@@ -233,5 +335,5 @@ export const hasValueNet = () => !!active;
 /** How well `player` is likely to finish from here (0..2), by the network in use. */
 export function netValue(state, player) {
   if (!active) throw new Error('no value network loaded');
-  return active.forward(features(state, player)) * VALUE_MAX;
+  return active.forward(features(state, player, active.version)) * VALUE_MAX;
 }
