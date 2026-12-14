@@ -47,3 +47,12 @@ test('search AI with the network: plays legal moves and looks only a short way a
   assert.ok(g.log.length > 1);
   setValueNet(null);
 });
+
+test('the network the app plays with loads, and fits the original board', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { NEURAL_NET, levelOnBoard } = await import('../js/engine/search.js');
+  const net = Net.fromJSON(JSON.parse(readFileSync(new URL(`../${NEURAL_NET}`, import.meta.url), 'utf8')));
+  assert.equal(net.sizes[0], featureCount('original'));
+  assert.equal(levelOnBoard('nn', 'original'), 'nn');
+  assert.equal(levelOnBoard('nn', 'updated'), 'high'); // not trained on that board
+});

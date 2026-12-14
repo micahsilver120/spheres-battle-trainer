@@ -20,7 +20,8 @@ const EXPLORE = 0.08; // share of decisions left to the plain rule AI, for more 
 
 async function workerMain() {
   const { newGame, applyAction, activeFaction, aiAction } = await import('../js/engine/index.js');
-  const { mixedAction, outcome } = await import('../js/engine/search.js');
+  const { mixedAction, outcome, LEVELS } = await import('../js/engine/search.js');
+  LEVELS.nn.playouts = 160; // fewer looks than in real play: many quick games teach more
   const { snapshot, Net, setValueNet } = await import('../js/engine/nn.js');
   if (workerData.model) setValueNet(Net.fromJSON(JSON.parse(readFileSync(workerData.model, 'utf8'))));
   const all = () => true;

@@ -12,6 +12,7 @@ import {
   roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf, playerPlaces,
 } from '../engine/index.js';
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
+import { levelOnBoard } from '../engine/search.js';
 import { recordGame, excludeGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, getOrCreateProfile, db as profileDb, saveDb } from '../profiles.js';
 import { createRoom, joinRoom, pushGame, leaveRoom, roomFull, cleanCode, localTransport } from '../online/rooms.js';
 import { cloudConfigured, initCloud, onUser, currentUser, signIn, signOut, syncToCloud, cloudRating, firestoreTransport } from '../online/cloud.js';
@@ -25,7 +26,10 @@ const GAME_VERSION = 2;
 const MAX_UNDO = 30;
 // Actions that reveal something random or hidden: they can't be undone.
 const NO_UNDO = new Set(['roll', 'round', 'card', 'resolveCard', 'desperate']);
-const AI_LEVELS = [['low', 'Easy'], ['medium', 'Medium'], ['high', 'Hard']];
+const AI_LEVELS = [['low', 'Easy'], ['medium', 'Medium'], ['high', 'Hard'], ['nn', 'Neural']];
+// The neural AI has only learned the original board.
+const levelsFor = (board) => AI_LEVELS.filter(([v]) => levelOnBoard(v, board) === v);
+const levelElo = (v) => `${LEVEL_RATINGS.measured && !LEVEL_RATINGS.estimated?.includes(v) ? '' : '~'}${LEVEL_RATINGS[v]}`;
 // Cards whose effect doesn't depend on which of your factions plays them (the target is chosen instead).
 const ANY_FACTION_CARDS = new Set(['armsRace', 'conspiracy', 'diplomacy', 'revolution', 'intercept', 'sparkUnrest']);
 const AI_SPEEDS = [{ label: 'Slow', ms: 1100 }, { label: 'Normal', ms: 450 }, { label: 'Fast', ms: 60 }];
@@ -264,7 +268,7 @@ export function createGameView(root) {
   async function hostRoom() {
     const t = transport();
     const s = G.setup;
-    const seatTypes = Array.from({ length: s.players }, (_, p) => (p > 0 && isAISetup(p) ? { type: 'ai', level: s.levels?.[p] || 'medium' } : { type: 'human' }));
+    const seatTypes = Array.from({ length: s.players }, (_, p) => (p > 0 && isAISetup(p) ? { type: 'ai', level: levelOnBoard(s.levels?.[p] || 'medium', s.board) } : { type: 'human' }));
     const names = Array.from({ length: s.players }, (_, p) => (s.names[p] || '').trim() || `AI ${p + 1}`);
     const room = await createRoom(t, seatTypes, names, { board: s.board, perPlayer: s.perPlayer, colors: setupColors().slice(), info: { ...infoDefaults(), ...(s.info || {}) } });
     enterRoom(t, room, 0);
@@ -371,7 +375,7 @@ export function createGameView(root) {
         <div class="row"><input class="name-input" type="text" maxlength="16" placeholder="${isAISetup(p) ? `AI ${p + 1}` : `Player ${p + 1}`}" value="${esc(s.names[p] || '')}" data-act="setup-name" data-p="${p}" aria-label="Player ${p + 1} name">
           <div class="seg seg-small"><button role="radio" aria-checked="${!isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="human">Human</button><button role="radio" aria-checked="${isAISetup(p)}" data-act="setup-type" data-p="${p}" data-v="ai">AI</button></div></div>
         ${!isAISetup(p) ? ratingBadge(s.names[p]) : ''}
-        ${isAISetup(p) ? `<div class="row"><span class="fine">Strength</span><select data-act="setup-level" data-p="${p}" aria-label="AI strength">${AI_LEVELS.map(([v, l]) => `<option value="${v}"${(s.levels?.[p] || 'medium') === v ? ' selected' : ''}>${l} · Elo ${LEVEL_RATINGS.measured ? '' : '~'}${LEVEL_RATINGS[v]}</option>`).join('')}</select></div>` : ''}
+        ${isAISetup(p) ? `<div class="row"><span class="fine">Strength</span><select data-act="setup-level" data-p="${p}" aria-label="AI strength">${levelsFor(s.board).map(([v, l]) => `<option value="${v}"${levelOnBoard(s.levels?.[p] || 'medium', s.board) === v ? ' selected' : ''}>${l} · Elo ${levelElo(v)}</option>`).join('')}</select></div>` : ''}
         ${mine.map((f) => `<div class="chips" role="radiogroup" aria-label="Colour">${FACTIONS.map((c, i) => `<button class="chip${colors[f] === i ? ' on' : ''}" style="--c:${c.color}" title="${c.name}" data-act="setup-color" data-f="${f}" data-i="${i}" aria-label="${c.name}"></button>`).join('')}</div>`).join('')}
       </div>`;
     }).join('');
@@ -420,7 +424,7 @@ export function createGameView(root) {
       players: Array.from({ length: n }, (_, f) => f % s.players),
       names: Array.from({ length: s.players }, (_, p) => (s.names[p] || '').trim() || (isAISetup(p) ? `AI ${p + 1}` : `Player ${p + 1}`)),
       types: Array.from({ length: s.players }, (_, p) => (isAISetup(p) ? 'ai' : 'human')),
-      levels: Array.from({ length: s.players }, (_, p) => s.levels?.[p] || 'medium'),
+      levels: Array.from({ length: s.players }, (_, p) => levelOnBoard(s.levels?.[p] || 'medium', s.board)),
       pile: shuffled(getBoard(s.board).CAPITALS),
       picks: [],
       ready: true, // false while the device is being passed to the next player
@@ -984,7 +988,7 @@ export function createGameView(root) {
 
   function ratingsPanel() {
     const people = leaderboard();
-    const levels = AI_LEVELS.map(([v, l]) => `${l} ${LEVEL_RATINGS[v]}`).join(' · ');
+    const levels = AI_LEVELS.map(([v, l]) => `${l} ${levelElo(v)}`).join(' · ');
     const rows = people.map((pr) => {
       const vs = recordVsAI(pr.id);
       const vsText = AI_LEVELS.filter(([v]) => vs[v]).map(([v, l]) => `${l} ${vs[v].beat}–${vs[v].lostTo}`).join(', ');
@@ -1032,7 +1036,7 @@ export function createGameView(root) {
     const L = pendingLoad;
     const rows = L.names.map((nm, p) => `<div class="row"><span><b>${esc(nm)}</b></span><span class="row-r">
       <span class="seg seg-small">${[['human', 'Person'], ['ai', 'AI']].map(([v, t]) => `<button role="radio" aria-checked="${L.types[p] === v}" data-act="load-type" data-p="${p}" data-v="${v}">${t}</button>`).join('')}</span>
-      ${L.types[p] === 'ai' ? `<select data-act="load-level" data-p="${p}" aria-label="AI strength">${AI_LEVELS.map(([v, t]) => `<option value="${v}"${L.levels[p] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>` : ''}</span></div>`).join('');
+      ${L.types[p] === 'ai' ? `<select data-act="load-level" data-p="${p}" aria-label="AI strength">${levelsFor(L.gm.g?.board || L.gm.draft?.board).map(([v, t]) => `<option value="${v}"${L.levels[p] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>` : ''}</span></div>`).join('');
     return `<div class="panel panel-card"><div class="mp-title">Load saved game</div>
       <p class="fine">Saved from ${esc(L.from || 'a game')}${L.round ? `, round ${L.round}` : ', start-location draft'}. Choose who plays each seat on this device.</p>
       ${rows}

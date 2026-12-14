@@ -20,9 +20,13 @@ export const LEVELS = {
   medium: { label: 'Medium', playouts: 80, ms: 1200 },
   high: { label: 'Hard', playouts: 320, ms: 4000 },
   // Neural: each simulated game is played only `depth` steps ahead, then the value network
-  // (nn.js, loaded with setValueNet) says who is winning. Used by the training tools for now.
-  nn: { label: 'Neural', playouts: 160, depth: 40, ms: 2000 },
+  // (nn.js, loaded with setValueNet) says who is winning. Original board only.
+  nn: { label: 'Neural', playouts: 640, depth: 40, ms: 2000 },
 };
+/** The network the app and the tournament play with (from the project folder). */
+export const NEURAL_NET = 'models/neural-v1.json';
+/** The level that can really be played on this board: the network only knows the original one. */
+export const levelOnBoard = (level, board) => (level === 'nn' && board !== 'original' ? 'high' : level);
 
 const solvers = new Map();
 const odds = (specialDice, a, d) => {
