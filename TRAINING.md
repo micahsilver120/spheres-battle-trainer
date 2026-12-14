@@ -41,7 +41,7 @@ Training games are a mix of 1 vs 1 (3 and 4 factions each), 3, 4 and 5 players. 
 
 - **It sees each rival.** Before, all opponents were one lump, and so were a player's own factions. Now the network sees the player's best faction, their others, and each rival apart, plus which places are in danger and which cards the player holds. On the same games the check error fell from 0.137 to 0.130.
 - **It learns from every move, not only the result.** One decision in four gets 240 looks, and the estimates for the position and for each option are saved. The other decisions get 60 looks, which keeps the games quick.
-- **More games,** and games from earlier rounds stay in use. Quick rule AI games count for a tenth.
+- **More games,** and games from earlier rounds stay in use. Rule AI games are never used for training.
 - **New against old in every game size.** Up to 400 games; 53% or more is enough, because small real gains add up.
 
 Better prediction does not always mean better play (r0 showed that), so the match decides.
@@ -50,7 +50,7 @@ Better prediction does not always mean better play (r0 showed that), so the matc
 
 Every training game also saves its start locations, who held what each round, each special card (who drew it, when, how it was used) and each attack: the `track` part, explained in `tools/track.mjs`. It is for balance reports; the network doesn't learn from it. Read it with care:
 
-- Results depend on who was playing, so never mix rule AI games and neural games in one number.
+- Results depend on who was playing, so always say which network played.
 - The rule AI decides when cards are played, at every level. So the numbers show what a card did in its hands, which can be less than a good player gets out of it.
 
 ## How long it takes (6 cores)
@@ -71,7 +71,7 @@ About 5 to 8 hours per round, so a day to two days in all.
 
 ```powershell
 node tools/selfplay.mjs --games 3000 --level nn --model models/neural-v1.json --tag b1-games
-node tools/train.mjs --data rules:20000:0.1,b1-games --init models/neural-v1.json --lr 0.0001 --out models/b1.json
+node tools/train.mjs --data r1-games,r2-games,b1-games --init models/neural-v1.json --lr 0.0001 --out models/b1.json
 node tools/gate.mjs --model models/b1.json --against models/neural-v1.json --max 400 --playouts 320
 ```
 

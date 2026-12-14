@@ -5,7 +5,6 @@
 // games, so they say far more than one final result that also depends on the dice.
 //
 //   node tools/selfplay.mjs --games 1000                          Medium plays itself
-//   node tools/selfplay.mjs --games 20000 --level rules           the rule AI: weaker, 100x faster
 //   node tools/selfplay.mjs --games 1000 --level nn --model models/r1.json --tag r2
 //
 // --games is the total wanted in the file: stop any time (Ctrl+C), run it again to carry on.
@@ -16,17 +15,16 @@ import { fileURLToPath } from 'node:url';
 import { SETUPS, argsOf, readLines, appendLine, runPool, defaultWorkers } from './pool.mjs';
 
 const IDS = Object.keys(SETUPS);
-// Share of decisions whose position is saved. Rule AI games are so quick (80 a second or so)
-// that it pays to take few positions from each of very many games.
-const sampleRate = (level) => (level === 'rules' ? 0.025 : 0.1);
+const SAMPLE = 0.1; // share of decisions whose position is saved
 // The neural AI thinks hard about one decision in four, and only those estimates are saved. The
 // others are quick, so the games go faster without making what is learned less exact.
 const FULL = { share: 0.25, playouts: 240 }; const QUICK = 60;
 const OPTIONS_RATE = 0.3; // share of the hard decisions whose options are saved
-const EXPLORE = 0.08; // share of decisions left to the plain rule AI, for more varied games
+// For more varied games, one decision in twelve takes any option that looks nearly as good as the best.
+const EXPLORE = 0.08; const NEARLY = 0.15; // on the scale of 0 (last) to 2 (first)
 
 async function workerMain() {
-  const { newGame, applyAction, activeFaction, aiAction, cloneState } = await import('../js/engine/index.js');
+  const { newGame, applyAction, activeFaction, cloneState } = await import('../js/engine/index.js');
   const { mixedAction, outcome } = await import('../js/engine/search.js');
   const { snapshot, Net, setValueNet } = await import('../js/engine/nn.js');
   if (workerData.model) setValueNet(Net.fromJSON(JSON.parse(readFileSync(workerData.model, 'utf8'))));
@@ -46,12 +44,15 @@ async function workerMain() {
       const calm = (s) => !s.stack.length && s.phase !== 'battle'; // the network only judges settled positions
       for (let n = 0; n < 200000 && g.phase !== 'over'; n++) {
         if (g.phase === 'actions' && !g.turn && !g.stack.length) { activeFaction(g); continue; }
-        if (calm(g) && rand() < sampleRate(workerData.level)) pos.push({ ...snapshot(g), k: n });
-        if (rand() < EXPLORE) { apply(aiAction(g, all)); continue; }
+        if (calm(g) && rand() < SAMPLE) pos.push({ ...snapshot(g), k: n });
         if (!neural) { apply(mixedAction(g, all, () => workerData.level)); continue; }
-        const full = rand() < FULL.share; const report = {};
-        const a = mixedAction(g, all, () => 'nn', false, full ? { playouts: FULL.playouts, report } : { playouts: QUICK });
-        if (report.options) {
+        const vary = rand() < EXPLORE; const full = !vary && rand() < FULL.share; const report = {};
+        let a = mixedAction(g, all, () => 'nn', false, full ? { playouts: FULL.playouts, report } : { playouts: QUICK, report });
+        if (vary && report.options) {
+          const good = report.options.filter((q) => q.value >= report.value - NEARLY);
+          if (good.length) a = good[Math.floor(rand() * good.length)].action;
+        }
+        if (full && report.options) {
           vals.push([n, report.player, round(report.value)]);
           if (rand() < OPTIONS_RATE) {
             const list = [];
@@ -73,6 +74,7 @@ async function workerMain() {
 
 async function main() {
   const o = argsOf({ games: 1000, level: 'medium', model: '', tag: '', workers: defaultWorkers() });
+  if (!['low', 'medium', 'high', 'nn'].includes(o.level)) throw new Error('--level must be low, medium, high or nn (never the rule AI: its games are not used for training)');
   if (o.level === 'nn' && !o.model) throw new Error('--level nn needs --model');
   const tag = o.tag || o.level;
   const file = fileURLToPath(new URL(`../data/selfplay/${tag}.jsonl`, import.meta.url));

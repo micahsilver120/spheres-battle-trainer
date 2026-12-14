@@ -14,7 +14,7 @@ import { existsSync, renameSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { argsOf, defaultWorkers } from './pool.mjs';
 
-const o = argsOf({ 'quick-games': 20000, games: 3000, rounds: 6, misses: 3, duel: 400, looks: 320, start: 'models/neural-v1.json', workers: defaultWorkers(), prefix: 'b' });
+const o = argsOf({ games: 3000, rounds: 6, misses: 3, duel: 400, looks: 320, start: 'models/neural-v1.json', workers: defaultWorkers(), prefix: 'b' });
 const at = (f) => fileURLToPath(new URL(`../${f}`, import.meta.url));
 const run = (script, args, allowed = [0]) => new Promise((resolve) => {
   const child = spawn(process.execPath, ['--max-old-space-size=12000', at(`tools/${script}`), ...args.map(String)], { stdio: 'inherit' });
@@ -25,11 +25,8 @@ const run = (script, args, allowed = [0]) => new Promise((resolve) => {
 });
 const games = (tag) => existsSync(at(`data/selfplay/${tag}.jsonl`));
 
-// Quick rule AI games: weaker play, but very many of them and very varied. Each counts for a
-// tenth of a game by the neural AI, which keeps the network sensible in positions that strong
-// players rarely reach.
-if (!games('rules')) await run('selfplay.mjs', ['--games', o['quick-games'], '--level', 'rules', '--tag', 'rules', '--workers', o.workers]);
-const sets = [`rules:${o['quick-games']}:0.1`, ...['r1-games', 'r2-games'].filter(games)];
+// Only games the neural AI played itself. Never the rule AI's: its play teaches nothing useful.
+const sets = ['r1-games', 'r2-games'].filter(games);
 
 // Train to a temporary name, so a stop halfway is never mistaken for a finished network.
 const train = async (model, from) => {
@@ -53,10 +50,12 @@ const tryOut = async (label, model) => {
   if (better) { best = model; misses = 0; } else misses++;
 };
 
-console.log('===== Warm-up: learn from the games already saved =====');
-await train(`models/${o.prefix}0.json`, best);
-await tryOut('Warm-up', `models/${o.prefix}0.json`);
-misses = 0;
+if (sets.length) {
+  console.log('===== Warm-up: learn from the games already saved =====');
+  await train(`models/${o.prefix}0.json`, best);
+  await tryOut('Warm-up', `models/${o.prefix}0.json`);
+  misses = 0;
+}
 
 for (let r = 1; r <= o.rounds && misses < o.misses; r++) {
   const name = `${o.prefix}${r}`; const tag = `${name}-games`;

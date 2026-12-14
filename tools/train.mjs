@@ -1,9 +1,8 @@
 // Trains the value network on saved self-play games.
 //
 //   node tools/train.mjs --data b1-games --init models/b0.json --out models/b1.json
-//   node tools/train.mjs --data rules:20000:0.5,b1-games --init ...     several sets together, as
+//   node tools/train.mjs --data r1-games:1000:0.5,b1-games --init ...  several sets together, as
 //                                              name:most games to use:how much each game counts
-//   node tools/train.mjs --data rules --out models/x.json               start from nothing
 //
 // What it learns from a position is a blend of the final result and the neural AI's own estimates
 // later in that game (--blend: 1 is the final result only). It also learns what each option the AI
@@ -38,19 +37,18 @@ const keep = (x) => {
   return { idx: idxs.subarray(from, used), val: vals.subarray(from, used) };
 };
 const sets = String(o.data).split(',').map((d) => { const [tag, max, times] = d.split(':'); return { tag, max: Number(max || Infinity), times: Number(times || 1) }; });
-// Checked on the strongest play there is: quick rule AI games only count when there is nothing else.
-const strong = sets.some((d) => d.tag !== 'rules' && !d.tag.endsWith('-rules'));
 const check = []; const train = [];
 let nGames = 0; let nCheck = 0;
 for (const { tag, max, times } of sets) {
-  let k = 0; const rules = tag === 'rules' || tag.endsWith('-rules');
+  let k = 0;
   for (const g of eachLine(file(tag))) {
     if (k >= max) break;
+    if (g.level === 'rules') throw new Error(`${tag} holds rule AI games: those are never used for training`);
     k++; nGames++;
     // Held back by a scrambled game number: a fair mix of setups, and the same games every round,
     // so a network that starts from an earlier one is never checked on games it has learned.
     const held = (Math.imul(g.i + 1, 2654435761) >>> 16) % 10 === 0;
-    if (held) { nCheck++; if (strong && rules) continue; }
+    if (held) nCheck++;
     const w = times * SETUPS[g.setup].weight / Math.max(1, g.pos.length * g.out.length);
     const goal = held ? null : targets(g, o.blend);
     for (const pos of g.pos) {
