@@ -14,6 +14,20 @@ node tools/learn.mjs
 
 `models/neural-v1.json`, trained while these tools were being built on 20,000 quick games (no Medium games), scored 75% against Hard over 28 games, 1 vs 1 (likely range 59–91%), thinking about 1.2 s per decision against Hard's 4 s. Not tested with 3 or more players yet. It is in the app as the Neural level, and it is the network the rounds must beat.
 
+### Training rounds, 2026-12-14
+
+`models/neural-v1.json` is still the best. The run stopped itself after two rounds with no clear winner.
+
+| New network | Learned from | Against neural-v1 |
+|---|---|---|
+| r0 | 60,000 quick games | 2 of 14 (14%) |
+| r1 | 1,000 of its own games | 109 of 200 (55%, likely range 48–61%) |
+| r2 | 2,000 of its own games | 108 of 200 (54%, likely range 47–61%) |
+
+- r1 missed the bar (110 of 200) by one game. Together the two won 217 of 400: at most a small gain.
+- More quick games did not help: r0 predicted winners well but played worse.
+- Rounds 1 and 2 were best after a single pass over their games, then got worse on the check games. That points to too few strong games to learn from.
+
 ## What it does
 
 1. **The basics.** 60,000 quick games by the simple rule AI; a first network learns from them and plays the one in the app (`models/neural-v1.json`).

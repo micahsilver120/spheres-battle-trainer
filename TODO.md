@@ -51,8 +51,8 @@ Work goes top to bottom. Each item is committed on its own.
 - [ ] Strength tournament, running (judged on the finishing-place level rating: Easy 1000, targets Medium 1120 / Hard 1240; head-to-head tracked for information) (`node tools/tournament.mjs`, report in reports/strength.md); AI levels: Easy 20, Medium 80, Hard 320 simulated games per move (halved 2026-12-11 for speed), each with an Elo rating shown at setup (targets until measured); tune so each level beats the one below 2 games in 3 (Hard beats Easy ~4 in 5)
 - [x] Neural network tools built 2026-12-12: run `node tools/learn.mjs` (see TRAINING.md). First network `models/neural-v1.json`: 21 of 28 against Hard, 1v1
 - [x] Neural AI in the app as a level above Hard (original board only; Elo ~1320 is an estimate)
-- [ ] Training rounds running (`node tools/learn.mjs`, up to 6); put the best network in the app when done
-- [ ] Then rate Neural with the full tournament (`node tools/tournament.mjs`, now includes it)
+- [x] Training rounds run 2026-12-14: nothing clearly beat `models/neural-v1.json`, so the app keeps it (results in TRAINING.md)
+- [ ] Rating Neural: 300 tournament games started 2026-12-14 (`node tools/tournament.mjs --games 300`)
 - [ ] Neural network (step 2), waiting for the training run: train on a mix of 1v1 ×3 factions, 1v1 ×4, 3, 4 and 5 players (none above 5); 5-player games count half when scoring
 - [ ] Balance reports from the strongest AI: start locations, spheres, territories, cards (and how situational), strategies, attack tipping point
 - [ ] Stronger AI: smarter naval play and card targets (the simple AI turtles well in the Americas, which may inflate those starts' win rates)

@@ -7,3 +7,4 @@ data/
 models/*.part.json
 models/t-*
 models/trial*
+models/r[0-9]*.json
