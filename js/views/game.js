@@ -13,6 +13,7 @@ import {
 } from '../engine/index.js';
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
 import { levelOnBoard } from '../engine/search.js';
+import { stepIns } from '../engine/choices.js';
 import { recordGame, excludeGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, getOrCreateProfile, db as profileDb, saveDb } from '../profiles.js';
 import { createRoom, joinRoom, pushGame, leaveRoom, roomFull, cleanCode, localTransport } from '../online/rooms.js';
 import { cloudConfigured, initCloud, onUser, currentUser, signIn, signOut, syncToCloud, cloudRating, firestoreTransport } from '../online/cloud.js';
@@ -1336,14 +1337,16 @@ export function createGameView(root) {
         // Give the human defender a chance to play cards before the AI rolls or applies losses.
         if (b.rounds === 0 && !b.pending && !b.won && G.humanWindow !== battleKey(g)) return null;
         if (b.pending) {
-          const a = aiAction(g, isAI);
+          if (neuralMayAct(g) && searchWorker()) return () => think();
+          const a = aiAction(g, ruleAI(g));
           return a && a.type !== 'resolve' ? () => aiAct(a) : null;
         }
       }
     }
     const p = decidingPlayer(g);
-    if (p !== null && isAI(p) && searchWorker()) return () => think(p);
-    const a = aiAction(g, isAI);
+    if (p !== null && isAI(p) && searchWorker()) return () => think();
+    if (neuralMayAct(g) && searchWorker()) return () => think();
+    const a = aiAction(g, ruleAI(g));
     return a ? () => aiAct(a) : null;
   }
 
@@ -1358,8 +1361,11 @@ export function createGameView(root) {
           const t = thinking;
           if (!t || e.data.id !== t.id) return;
           thinking = null;
-          if (G.g === t.g && G.g.log.length === t.stamp) {
-            if (e.data.action) aiAct(e.data.action);
+          if (G.g === t.g && momentOf(G.g) === t.stamp) {
+            const a = e.data.action;
+            // Nothing to do, or only "apply the losses" while a person may still play a card: the person goes on.
+            if (!e.data.error && (!a || (a.type === 'resolve' && humanMayAnswer(G.g)))) keptStill = t.stamp;
+            else if (a) aiAct(a);
             else if (e.data.error) { console.warn('Search AI failed:', e.data.error); const a = aiAction(G.g, isAI); if (a) aiAct(a); }
           }
           render();
@@ -1374,12 +1380,28 @@ export function createGameView(root) {
     if (g.phase === 'mobilize') return playerOf(g, mobilizingFaction(g));
     return null;
   }
-  function think(p) {
+  // Neural players decide about their cards themselves, also when it isn't their move.
+  // keptStill: the moment they were last asked and did nothing, so they aren't asked twice.
+  let keptStill = null;
+  const isNeural = (g) => (p) => isAI(p) && levelOnBoard(G.levels?.[p], g.board) === 'nn';
+  const ruleAI = (g) => { const n = isNeural(g); return searchWorker() ? (p) => isAI(p) && !n(p) : isAI; };
+  const momentOf = (g) => [g.round, g.drawn, g.log.length, g.phase, g.stack.length, g.turn?.used, g.battle?.rounds, g.battle?.pending ? g.battle.pending.events.length : -1].join('|');
+  function neuralMayAct(g) {
+    if (keptStill === momentOf(g)) return false;
+    const n = isNeural(g);
+    return (g.phase === 'battle' && !g.stack.length && n(playerOf(g, g.battle.attacker))) || stepIns(g, n).length > 0;
+  }
+  function humanMayAnswer(g) {
+    const b = g.battle; if (!b?.pending) return false;
+    const defP = playerOf(g, b.defender);
+    return !isAI(defP) && (g.cards.hands[defP].length > 0 || b.specialForces.def > 0);
+  }
+  function think() {
     const g = G.g;
     const id = (thinking?.id || 0) + 1;
-    thinking = { id, g, stamp: g.log.length };
+    thinking = { id, g, stamp: momentOf(g) };
     const aiPlayers = Array.from({ length: g.players }, (_, q) => q).filter((q) => isAI(q));
-    worker.postMessage({ id, state: g, aiPlayers, level: G.levels[p] });
+    worker.postMessage({ id, state: g, aiPlayers, levels: [...(G.levels || [])] });
   }
 
   function aiAct(action) {

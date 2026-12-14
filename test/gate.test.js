@@ -31,3 +31,13 @@ test('network against network: every game size, and each pair of games swaps all
   // The same network on both sides always comes out even over a pair.
   assert.equal(duelScore([3, 1, 2, 4, 5], [0, 2, 4]) + duelScore([3, 1, 2, 4, 5], [1, 3]), 1);
 });
+
+test('game pool: with nothing left to play it ends at once and starts no more workers', async () => {
+  const { runPool } = await import('../tools/pool.mjs');
+  const { writeFileSync, rmSync } = await import('node:fs'); const { join } = await import('node:path'); const { tmpdir } = await import('node:os');
+  const script = join(tmpdir(), `pool-test-${process.pid}.mjs`); let made = 0;
+  writeFileSync(script, "import { parentPort } from 'node:worker_threads'; parentPort.on('message', () => {});");
+  await runPool({ script, workers: 3, next: () => { made++; return null; }, onResult: () => undefined });
+  rmSync(script);
+  assert.equal(made, 1);
+});

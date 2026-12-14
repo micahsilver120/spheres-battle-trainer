@@ -1,6 +1,7 @@
 // Runs the search AI off the page's main thread, so the board stays responsive while it thinks.
-// Message in: { id, state, aiPlayers, level }. Message out: { id, action }.
-import { searchAction, LEVELS, NEURAL_NET, levelOnBoard } from './search.js';
+// Message in: { id, state, aiPlayers, levels } (a level per player). Message out: { id, action };
+// action is null when no AI wants to do anything and the game waits for a person.
+import { mixedAction, LEVELS, NEURAL_NET, levelOnBoard } from './search.js';
 import { Net, setValueNet } from './nn.js';
 
 // The neural level's network, fetched once, the first time that level plays.
@@ -14,15 +15,15 @@ function loadNet() {
 }
 
 self.onmessage = async (e) => {
-  const { id, state, aiPlayers, level } = e.data;
+  const { id, state, aiPlayers, levels } = e.data;
   const ai = new Set(aiPlayers);
   try {
-    let use = levelOnBoard(level, state.board);
-    if (use === 'nn') {
-      try { await loadNet(); } catch (err) { console.warn('Neural AI not available, Hard plays instead:', err); use = 'high'; }
+    let use = Array.from({ length: state.players }, (_, p) => levelOnBoard(levels?.[p], state.board));
+    use = use.map((l) => (LEVELS[l]?.playouts ? l : 'medium'));
+    if (use.some((l, p) => l === 'nn' && ai.has(p))) {
+      try { await loadNet(); } catch (err) { console.warn('Neural AI not available, Hard plays instead:', err); use = use.map((l) => (l === 'nn' ? 'high' : l)); }
     }
-    const L = LEVELS[use]?.playouts ? LEVELS[use] : LEVELS.medium;
-    const action = searchAction(state, (p) => ai.has(p), { playouts: L.playouts, depth: L.depth }, (Math.random() * 4294967296) >>> 0);
+    const action = mixedAction(state, (p) => ai.has(p), (p) => use[p]);
     self.postMessage({ id, action });
   } catch (err) {
     self.postMessage({ id, error: String(err) });

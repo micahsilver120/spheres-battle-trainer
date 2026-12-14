@@ -54,6 +54,8 @@ Work goes top to bottom. Each item is committed on its own.
 - [x] Training rounds run 2026-12-14: nothing clearly beat `models/neural-v1.json`, so the app keeps it (results in TRAINING.md)
 - [x] Neural rated by the tournament 2026-12-14: 1218 (Hard 1193); strong 1v1 and 5 players, average with 4
 - [ ] New training run going (`node tools/learn.mjs`, see TRAINING.md); then put the best network in the app and rate it
+- [x] Neural plays its own special cards, discards and card answers, and decides when to stop a battle (2026-12-14)
+- [ ] Neural chooses the moves inside its look-ahead too (the last rule-based part), after this training run
 - [ ] Neural network (step 2), waiting for the training run: train on a mix of 1v1 ×3 factions, 1v1 ×4, 3, 4 and 5 players (none above 5); 5-player games count half when scoring
 - [ ] Balance reports from the strongest AI: start locations, spheres, territories, cards (and how situational), strategies, attack tipping point
 - [ ] Stronger AI: smarter naval play and card targets (the simple AI turtles well in the Americas, which may inflate those starts' win rates)

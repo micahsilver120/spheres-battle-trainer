@@ -3,7 +3,8 @@
 // Warm-up: a new network starts from the app's and learns from every game already saved.
 // Then rounds of improving: the best network so far plays itself, a new network learns from all
 // the games up to now, and the two play each other in every game size. Only a new network that
-// comes out ahead becomes the best. It ends after --rounds rounds, or when --misses rounds in a
+// comes out ahead becomes the best, and only if it isn't worse in any game size or against weaker
+// players (Easy, Medium and Hard: those games are a test only, never learned from). It ends after --rounds rounds, or when --misses rounds in a
 // row bring nothing better. The full tournament then gives the best one its rating.
 //
 //   node tools/learn.mjs
@@ -14,7 +15,7 @@ import { existsSync, renameSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { argsOf, defaultWorkers } from './pool.mjs';
 
-const o = argsOf({ games: 3000, rounds: 6, misses: 3, duel: 400, looks: 320, start: 'models/neural-v1.json', workers: defaultWorkers(), prefix: 'b' });
+const o = argsOf({ games: 3000, rounds: 6, misses: 3, duel: 400, field: 90, looks: 320, start: 'models/neural-v1.json', workers: defaultWorkers(), prefix: 'b' });
 const at = (f) => fileURLToPath(new URL(`../${f}`, import.meta.url));
 const run = (script, args, allowed = [0]) => new Promise((resolve) => {
   const child = spawn(process.execPath, ['--max-old-space-size=12000', at(`tools/${script}`), ...args.map(String)], { stdio: 'inherit' });
@@ -40,14 +41,18 @@ const train = async (model, from) => {
 // Network against network, at fewer looks than in the app: twice as quick, and equal for both.
 const beats = async (model, rival) => {
   console.log(`\n--- Is ${model} better than ${rival}?`);
-  return (await run('gate.mjs', ['--model', model, '--against', rival, '--max', o.duel, '--playouts', o.looks, '--workers', o.workers], [0, 3])) === 0;
+  const pair = ['--model', model, '--against', rival, '--playouts', o.looks, '--workers', o.workers];
+  if (await run('gate.mjs', [...pair, '--max', o.duel], [0, 3])) return false;
+  console.log('--- And against players of other strengths?');
+  return (await run('gate.mjs', [...pair, '--max', o.field, '--field', 'yes'], [0, 3])) === 0;
 };
 
 let best = o.start; let misses = 0; const history = [];
+const earlier = []; // networks that were the best once
 const tryOut = async (label, model) => {
   const better = await beats(model, best);
   history.push(`${label}: ${better ? 'better than' : 'not better than'} ${best}`);
-  if (better) { best = model; misses = 0; } else misses++;
+  if (better) { earlier.push(best); best = model; misses = 0; } else misses++;
 };
 
 if (sets.length) {
@@ -62,7 +67,7 @@ for (let r = 1; r <= o.rounds && misses < o.misses; r++) {
   console.log(`\n===== Round ${r} of up to ${o.rounds} (best so far: ${best}) =====`);
   if (!existsSync(at(`models/${name}.json`))) {
     console.log('--- Training games: the best network against itself');
-    await run('selfplay.mjs', ['--games', o.games, '--tag', tag, '--workers', o.workers, '--level', 'nn', '--model', at(best)]);
+    await run('selfplay.mjs', ['--games', o.games, '--tag', tag, '--workers', o.workers, '--level', 'nn', '--model', at(best), '--earlier', earlier.map(at).join(',') || at(o.start)]);
   }
   sets.push(tag);
   await train(`models/${name}.json`, best);

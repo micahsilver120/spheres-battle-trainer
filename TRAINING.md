@@ -14,6 +14,15 @@ node tools/learn.mjs
 
 `models/neural-v1.json` is the Neural level in the app. The tournament (300 new games, 650 in all) rates it **1218**, plus or minus about 105; Hard is 1193, Medium 1126, Easy 1000. It is clearly strong 1 vs 1 (15 of 21 against Hard) and with 5 players, and only average with 4 (24% of games won, 25% is a fair share).
 
+### New method, 2026-12-14
+
+| Test | Result |
+|---|---|
+| b0 (new inputs, learned from 2,000 neural games) against neural-v1 | 58% over 220 games (likely range 52–65%): better. Ahead in every game size, least with 5 players (51%) |
+| b0 playing its own cards against b0 with the rule AI playing them | 53% over 181 games (likely range 46–60%): no worse, perhaps a little better |
+
+b0 learned from games in which the rules played the cards, so its own card play should improve with the coming rounds.
+
 ### First training rounds, 2026-12-14 (old method)
 
 `models/neural-v1.json` is still the best. The run stopped itself after two rounds with no clear winner.
@@ -31,7 +40,7 @@ node tools/learn.mjs
 ## What it does
 
 1. **Warm-up.** A new network starts from the app's and learns from all the games already saved.
-2. **Rounds of improving, up to 6.** The best network so far plays itself 3,000 times, a new network learns from all the games up to now, and the two play each other in every game size. Only a new network that comes out ahead becomes the best. Three rounds in a row with nothing better end it early.
+2. **Rounds of improving, up to 6.** The best network so far plays itself 3,000 times, a new network learns from all the games up to now, and the two play each other in every game size. A new network becomes the best only if it comes out ahead, isn't clearly worse in any game size, and holds up against Easy, Medium and Hard. Three rounds in a row with nothing better end it early.
 
 The full tournament (`node tools/tournament.mjs`), which gives the rating, comes after all of this.
 
@@ -42,6 +51,9 @@ Training games are a mix of 1 vs 1 (3 and 4 factions each), 3, 4 and 5 players. 
 - **It sees each rival.** Before, all opponents were one lump, and so were a player's own factions. Now the network sees the player's best faction, their others, and each rival apart, plus which places are in danger and which cards the player holds. On the same games the check error fell from 0.137 to 0.130.
 - **It learns from every move, not only the result.** One decision in four gets 240 looks, and the estimates for the position and for each option are saved. The other decisions get 60 looks, which keeps the games quick.
 - **More games,** and games from earlier rounds stay in use. Rule AI games are never used for training.
+- **It plays its own cards.** Which card, when, on what, whether to keep it, discards, answers to other players' cards and when to stop a battle: the network now decides all of it (`js/engine/choices.js` lists the options). Games saved before this change (r1, r2 and the first 2,231 of b1) still had the rule AI playing the cards.
+- **Opponents of every strength.** In 4 of 10 training games some seats go to an earlier network or to one that hardly thinks. All of them are neural. Only the best network's own estimates are learned from; everyone's results count.
+- **Tested against every strength.** After beating the old network, the new one plays 90 games against a mix of Easy, Medium and Hard, and the old one plays the same games. It must do about as well or better. These games are a test only, never learned from.
 - **New against old in every game size.** Up to 400 games; 53% or more is enough, because small real gains add up.
 
 Better prediction does not always mean better play (r0 showed that), so the match decides.
@@ -51,11 +63,18 @@ Better prediction does not always mean better play (r0 showed that), so the matc
 Every training game also saves its start locations, who held what each round, each special card (who drew it, when, how it was used) and each attack: the `track` part, explained in `tools/track.mjs`. It is for balance reports; the network doesn't learn from it. Read it with care:
 
 - Results depend on who was playing, so always say which network played.
-- The rule AI decides when cards are played, at every level. So the numbers show what a card did in its hands, which can be less than a good player gets out of it.
+- In the games without neural card play (see above), the rule AI chose the cards. Leave those out of card reports.
+- A game's `who` lists the seats that weren't the best network: `[network, looks]`, or null for the best.
+
+## What is still rule-based
+
+The network judges positions. To get there, the search plays a short way ahead (40 steps), and in that look-ahead a simple rule player makes everyone's moves. Rules also draw up the list of moves worth trying. Next step, once this run is done: let the network choose the look-ahead moves as well.
+
+A network that starts from random weights would be the purest form, but needs far more games than one computer can play in days. This one had a head start, and has learned only from neural games since.
 
 ## How long it takes (6 cores)
 
-About 5 to 8 hours per round, so a day to two days in all.
+About 6 to 10 hours per round, so about two days in all.
 
 ## Reading the result
 
@@ -73,6 +92,7 @@ About 5 to 8 hours per round, so a day to two days in all.
 node tools/selfplay.mjs --games 3000 --level nn --model models/neural-v1.json --tag b1-games
 node tools/train.mjs --data r1-games,r2-games,b1-games --init models/neural-v1.json --lr 0.0001 --out models/b1.json
 node tools/gate.mjs --model models/b1.json --against models/neural-v1.json --max 400 --playouts 320
+node tools/gate.mjs --model models/b1.json --against models/neural-v1.json --max 90 --playouts 320 --field yes
 ```
 
 `gate.mjs` can also test against another level (`--against medium`) or give the network more thinking (`--playouts 1280`, `--depth 60`).

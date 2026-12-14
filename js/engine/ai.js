@@ -118,7 +118,7 @@ function stackResponse(state, isAI) {
     const opp = state.factions.filter((x) => x.player === p).every((x) => isOpponent(state, x.id, top.faction));
     if (!opp) continue;
     if (top.kind === 'drone' && battleSide(state, p) === 'def') {
-      const aa = hand.find((c) => c.kind === 'antiAir');
+      const aa = cardOptions(state, p, ['antiAir'])[0]?.card; // not against a Drone at sea
       if (aa) return { type: 'card', player: p, card: aa.id, n: 2 };
     }
     const ic = hand.find((c) => c.kind === 'intercept');

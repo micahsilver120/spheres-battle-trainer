@@ -65,7 +65,7 @@ export function runPool({ script, workerData, workers, next, onResult }) {
       if (!plan) { if (busy === 0 && !stopped) finish(); return; }
       busy++; w.postMessage(plan);
     };
-    for (let i = 0; i < workers; i++) {
+    for (let i = 0; i < workers && !stopped; i++) { // stopped already: there was nothing left to do
       const w = new Worker(script, { workerData });
       all.push(w);
       w.on('message', (r) => {
