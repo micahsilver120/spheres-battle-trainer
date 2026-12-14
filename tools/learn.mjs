@@ -1,7 +1,10 @@
-// The whole neural network job in one command. First the network learns the basics from very
-// many quick rule AI games, and is tested against Hard. If it doesn't pass, each round: play better training games, train on them, and test
-// against Hard. Round 1 uses Medium's games; later rounds use the network's own, which are
-// better. Ends when it passes the test.
+// The whole neural network job in one command.
+//
+// The basics: the network learns from very many quick rule AI games.
+// Then rounds of improving: the best network so far plays itself, a new network learns from
+// those games, and the two play each other. Only a new network that wins becomes the best.
+// It ends after --rounds rounds, or when two rounds in a row bring nothing better. Last, the
+// best network plays Hard, to see how far it has come.
 //
 //   node tools/learn.mjs
 //
@@ -11,7 +14,7 @@ import { existsSync, renameSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { argsOf, defaultWorkers } from './pool.mjs';
 
-const o = argsOf({ 'quick-games': 60000, games: 1000, 'more-games': 600, rounds: 3, gate: 100, workers: defaultWorkers(), prefix: '' });
+const o = argsOf({ 'quick-games': 60000, games: 1000, rounds: 6, duel: 200, gate: 100, start: 'models/neural-v1.json', workers: defaultWorkers(), prefix: '' });
 const at = (f) => fileURLToPath(new URL(`../${f}`, import.meta.url));
 const run = (script, args, allowed = [0]) => new Promise((resolve) => {
   const child = spawn(process.execPath, [at(`tools/${script}`), ...args.map(String)], { stdio: 'inherit' });
@@ -36,27 +39,35 @@ else {
   await train(basics, ['--data', `${o.prefix}rules`]);
 }
 
-const test = async (model) => {
-  console.log(`\n--- Test against Hard: ${model}`);
-  const ok = (await run('gate.mjs', ['--model', model, '--max', o.gate, '--workers', o.workers], [0, 3])) === 0;
-  if (ok) console.log(`\nFinished: ${model} passed. Tell Claude, and it can be added to the app as a new level.`);
-  return ok;
+// Network against network, at fewer looks than in the app: twice as quick, and equal for both.
+const beats = async (model, rival) => {
+  console.log(`\n--- Is ${model} better than ${rival}?`);
+  return (await run('gate.mjs', ['--model', model, '--against', rival, '--max', o.duel, '--playouts', 320, '--workers', o.workers], [0, 3])) === 0;
 };
 
+// The best so far: the network the app uses, unless the new basics already beat it.
+let best = o.start;
+if (await beats(basics, best)) best = basics;
+const history = [`Basics: ${best === basics ? 'better than' : 'not better than'} ${o.start}`];
+
 const sets = [];
-let passed = await test(basics); // if the quick games were enough, the long rounds aren't needed
-for (let r = 1; r <= o.rounds && !passed; r++) {
-  const name = `${o.prefix}r${r}`; const model = `models/${name}.json`; const prev = `models/${o.prefix}r${r - 1}.json`;
-  const tag = r === 1 ? `${o.prefix}medium` : `${name}-games`;
+let misses = 0;
+for (let r = 1; r <= o.rounds && misses < 2; r++) {
+  const name = `${o.prefix}r${r}`; const model = `models/${name}.json`; const tag = `${name}-games`;
   sets.push(tag);
-  console.log(`\n===== Round ${r} of up to ${o.rounds} =====`);
+  console.log(`\n===== Round ${r} of up to ${o.rounds} (best so far: ${best}) =====`);
   if (existsSync(at(model))) console.log(`Already trained: ${model}`);
   else {
-    console.log('--- Step 1 of 2: training games');
-    await run('selfplay.mjs', ['--games', r === 1 ? o.games : o['more-games'], '--tag', tag, '--workers', o.workers, ...(r === 1 ? ['--level', 'medium'] : ['--level', 'nn', '--model', at(prev)])]);
-    console.log('\n--- Step 2 of 2: training');
-    await train(model, ['--data', sets.join(','), '--init', basics, '--lr', 0.0002]);
+    console.log('--- Training games: the best network against itself');
+    await run('selfplay.mjs', ['--games', o.games, '--tag', tag, '--workers', o.workers, '--level', 'nn', '--model', at(best)]);
+    console.log('\n--- Training');
+    await train(model, ['--data', sets.join(','), '--init', best, '--lr', 0.0003]);
   }
-  passed = await test(model);
+  const better = await beats(model, best);
+  history.push(`Round ${r}: ${better ? 'better than' : 'not better than'} ${best}`);
+  if (better) { best = model; misses = 0; } else misses++;
 }
-if (!passed) console.log('\nAll rounds done without a pass. Show Claude the results above to decide what to change.');
+
+console.log('\n===== Final test: the best network against Hard =====');
+await run('gate.mjs', ['--model', best, '--max', o.gate, '--workers', o.workers], [0, 3]);
+console.log(`\n${history.join('\n')}\n\nFINISHED. Best network: ${best}. Tell Claude, so it can go into the app and be rated.`);

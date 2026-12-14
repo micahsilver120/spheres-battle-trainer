@@ -12,35 +12,31 @@ node tools/learn.mjs
 
 ## Where it stands (2026-12-12)
 
-`models/neural-v1.json`, trained while these tools were being built on 20,000 quick games (no Medium games), scored 75% against Hard over 28 games, 1 vs 1 (likely range 59–91%), thinking about 1.2 s per decision against Hard's 4 s. Not tested with 3 or more players yet. `learn.mjs` starts fresh with three times as many games.
+`models/neural-v1.json`, trained while these tools were being built on 20,000 quick games (no Medium games), scored 75% against Hard over 28 games, 1 vs 1 (likely range 59–91%), thinking about 1.2 s per decision against Hard's 4 s. Not tested with 3 or more players yet. It is in the app as the Neural level, and it is the network the rounds must beat.
 
 ## What it does
 
-1. **The basics.** 60,000 quick games by the simple rule AI, then a first network learns from them and is tested against Hard. If it passes, the job is done here.
-2. **Round 1**, only if needed. 1,000 games of Medium against itself, the network trains on them, then a test against Hard.
-3. **Rounds 2 and 3**, only if needed: the network plays 600 games against itself, trains again, and is tested again.
+1. **The basics.** 60,000 quick games by the simple rule AI; a first network learns from them and plays the one in the app (`models/neural-v1.json`).
+2. **Rounds of improving, up to 6.** The best network so far plays itself 1,000 times, a new network learns from those games, and the two play each other. Only a new network that wins becomes the best. Two rounds in a row with nothing better end it early.
+3. **Final test.** The best network plays Hard, to see how far it has come.
 
-Games are a mix of 1 vs 1 (3 and 4 factions each), 3, 4 and 5 players. 5-player games count half.
+The full tournament, which gives the rating, comes after all of this.
 
-## How long it takes (7 cores)
+Training games are a mix of 1 vs 1 (3 and 4 factions each), 3, 4 and 5 players. 5-player games count half. The matches between networks are 1 vs 1.
+
+## How long it takes (6 or 7 cores)
 
 | Stage | About |
 |---|---|
-| The basics | half an hour |
-| Round 1: 1,000 Medium games | 7 hours |
-| Each training | a few minutes |
-| Each test against Hard | 1 to 4 hours |
-| Rounds 2 and 3: 600 games each | not measured yet; should be quicker than Medium's |
+| The basics | 1 to 2 hours |
+| Each round | 3 to 4 hours |
+| Final test against Hard | 1 to 4 hours |
+| Everything | 8 hours if it stops early, about a day if every round helps |
 
 ## Reading the result
 
-The test is 1 vs 1 against Hard and stops as soon as the answer is clear, at 100 games at most.
-
-- **PASS**: clearly stronger than Hard, in line with winning 2 in 3. Training stops there.
-- **NOT YET**: no sign it wins 2 in 3. The next round starts by itself.
-- **UNDECIDED**: 100 games weren't enough to tell. The next round starts by itself.
-
-The test is quick, so treat a pass as "very promising", not as a final rating. After a pass, the network gets added to the app as a new level and the full tournament runs once to rate it.
+- Network against network: up to 200 games, ending as soon as it is clear. **BETTER** means it wins about 60%, or at least 55% after all 200.
+- Against Hard: **PASS** means clearly stronger, in line with winning 2 in 3. Both tests are quick, so a pass is "very promising", not a final rating.
 
 ## Files
 
@@ -50,9 +46,9 @@ The test is quick, so treat a pass as "very promising", not as a final rating. A
 ## The single steps, if needed
 
 ```powershell
-node tools/selfplay.mjs --games 1000 --level medium --tag medium
-node tools/train.mjs --data medium --init models/r0.json --lr 0.0002 --out models/r1.json
-node tools/gate.mjs --model models/r1.json
+node tools/selfplay.mjs --games 1000 --level nn --model models/neural-v1.json --tag r1-games
+node tools/train.mjs --data r1-games --init models/neural-v1.json --lr 0.0003 --out models/r1.json
+node tools/gate.mjs --model models/r1.json --against models/neural-v1.json
 ```
 
 `gate.mjs` can also test against another level (`--against medium`) or give the network more thinking (`--playouts 1280`, `--depth 60`).
