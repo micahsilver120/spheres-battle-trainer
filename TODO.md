@@ -57,6 +57,8 @@ Work goes top to bottom. Each item is committed on its own.
 - [x] Neural plays its own special cards, discards and card answers, and decides when to stop a battle (2026-12-14)
 - [ ] Neural chooses the moves inside its look-ahead too (the last rule-based part), after this training run
 - [ ] Neural network (step 2), waiting for the training run: train on a mix of 1v1 ×3 factions, 1v1 ×4, 3, 4 and 5 players (none above 5); 5-player games count half when scoring
+- [x] Tool that scores how useful and how situational each card is (`tools/cards.mjs`, see TRAINING.md) (2026-12-15)
+- [ ] Run it on 300 games once training is done, with the best network
 - [ ] Balance reports from the strongest AI: start locations, spheres, territories, cards (and how situational), strategies, attack tipping point
 - [ ] Stronger AI: smarter naval play and card targets (the simple AI turtles well in the Americas, which may inflate those starts' win rates)
 - [ ] Reports: rerun after AI improvements; first results in reports/ (Americas starts win far above a fair share on the original board)

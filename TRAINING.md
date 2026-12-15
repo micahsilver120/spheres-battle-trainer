@@ -66,6 +66,18 @@ Every training game also saves its start locations, who held what each round, ea
 - In the games without neural card play (see above), the rule AI chose the cards. Leave those out of card reports.
 - A game's `who` lists the seats that weren't the best network: `[network, looks]`, or null for the best.
 
+## How useful and how situational is each card?
+
+    node tools/cards.mjs --model models/<best>.json --games 300
+
+Run it when training is done, with the best network. The network plays itself in every game size, and each round every player is tested with two cards they might have held. Each chance to play the card that round is compared with the same position without the card, in the same guessed worlds with the same dice. The best use found is then measured again on 300 new looks, so a lucky estimate doesn't count. The scale runs from 0 (last) to 100 (first).
+
+- **could**: share of rounds in which the card can be played at all.
+- **helps**: share of rounds in which its best use gains 2 points or more. Low means situational.
+- **gain**: average gain when it helps. **worth**: average gain over all rounds, counting 0 when playing it would do harm.
+
+Also split by stage of the game and by game size. Limits: one round at a time (holding a card longer gives more chances), the look-ahead after the card still uses rule-based moves, and using a card as a discard isn't counted. Cards that only pay off through clever follow-up, such as Convoy and Arms Race, may therefore come out too low.
+
 ## What is still rule-based
 
 The network judges positions. To get there, the search plays a short way ahead (40 steps), and in that look-ahead a simple rule player makes everyone's moves. Rules also draw up the list of moves worth trying. Next step, once this run is done: let the network choose the look-ahead moves as well.

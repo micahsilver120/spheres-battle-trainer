@@ -57,7 +57,7 @@ function shuffleWith(rand, arr) {
 // A copy of the game as `player` might believe it is: their own hand is real; everyone
 // else's hand, the card deck and the order of the turn deck are reshuffled.
 // known: that many cards on top of the deck have been shown, and stay there.
-function guessWorld(state, player, rand, known = 0) {
+export function guessWorld(state, player, rand, known = 0) {
   const s = cloneState({ ...state, log: [] });
   const c = s.cards;
   const others = Object.keys(c.hands).map(Number).filter((p) => p !== player);
