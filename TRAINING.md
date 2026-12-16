@@ -64,6 +64,7 @@ Every training game also saves its start locations, who held what each round, ea
 
 - Results depend on who was playing, so always say which network played.
 - In the games without neural card play (see above), the rule AI chose the cards. Leave those out of card reports.
+- Unit losses in each attack and army sizes per round (land and sea) are saved from round 3 (b3) on.
 - A game's `who` lists the seats that weren't the best network: `[network, looks]`, or null for the best.
 
 ## How useful and how situational is each card?

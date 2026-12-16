@@ -31,7 +31,7 @@ test('game tracking: every card drawn is accounted for, attacks and rounds are k
     r.starts.forEach((id, f) => assert.equal(starts[id], f));
     assert.equal(r.rounds.length, g.round);
     assert.equal(r.attacks.length, attacks);
-    assert.ok(r.attacks.every((a) => a.length === 8 && a[4] >= 1));
+    assert.ok(r.attacks.every((a) => a.length === 10 && a[4] >= 1));
     assert.ok(r.cards.length >= drawn.size);
     const left = Object.values(g.cards.hands).reduce((s, h) => s + h.length, 0);
     assert.equal(r.cards.filter((c) => c[4] === 'held').length, left);
