@@ -64,11 +64,43 @@ export const gameWeight = (players) => (players >= 5 ? 0.5 : 1);
 export function recordGame(g, seats, rec, id) {
   const done = id && db.games.find((x) => x.id === id);
   if (done) return done.seats; // an online game seen again (after a reload): rate it once
-  const { place } = playerPlaces(g);
+  return rateAndSave(seats, playerPlaces(g).place, {
+    id: id || newId(),
+    board: g.board,
+    players: g.players,
+    factions: g.factions.map((x) => x.player),
+    rounds: g.round,
+    bonusRounds: g.bonusRound || 0,
+    winnerPlayer: g.winner?.winnerPlayer ?? null,
+    summary: g.winner?.summary || '',
+    rec, // newGame options + every action, so the game can be replayed and learned from
+  });
+}
+
+/**
+ * Add a game that wasn't played in this browser (at the table, say): only who played and where
+ * they finished. places[p]: 1 = first. It counts for the ratings like any other game. Returns its id.
+ */
+export function recordPastGame(seats, places, factionsEach, board = 'original') {
+  const names = seats.filter((s) => s.type === 'human').map((s) => norm(s.name || ''));
+  if (seats.some((s) => s.type === 'human' && (!s.name?.trim() || isPlaceholder(s.name)))) throw new Error('Type a name for every person.');
+  if (!names.length) throw new Error('Add at least one person: AI ratings don\'t change.');
+  if (new Set(names).size < names.length) throw new Error('The same person is in the game twice.');
+  const n = seats.length; const id = newId(); const first = places.indexOf(1);
+  rateAndSave(seats, places, {
+    id, board, players: n, factions: Array.from({ length: n * factionsEach }, (_, f) => f % n),
+    rounds: null, bonusRounds: 0, winnerPlayer: first, summary: `${seats[first].name} won`, rec: null, manual: true,
+  });
+  return id;
+}
+
+const newId = () => `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+function rateAndSave(seats, place, info) {
   const people = seats.map((s) => (s.type === 'human' ? getOrCreateProfile(s.name) : null));
   const before = seats.map((s, p) => (people[p] ? { ...people[p].rating } : aiRating(s.level)));
   const rated = people.some(Boolean);
-  const after = rated ? rateGame(before, place, gameWeight(g.players)) : before;
+  const after = rated ? rateGame(before, place, gameWeight(info.players)) : before;
   const result = seats.map((s, p) => ({
     player: p, name: s.name, type: s.type, level: s.level || null, place: place[p],
     profileId: people[p]?.id || null,
@@ -77,21 +109,7 @@ export function recordGame(g, seats, rec, id) {
     ratingBefore: people[p] ? { ...people[p].rating } : null, // to take the game back out (excludeGame)
   }));
   people.forEach((pr, p) => { if (pr) pr.rating = { ...after[p], games: (pr.rating.games || 0) + 1 }; });
-  db.games.push({
-    id: id || `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    date: new Date().toISOString(),
-    board: g.board,
-    players: g.players,
-    factions: g.factions.map((x) => x.player),
-    rounds: g.round,
-    bonusRounds: g.bonusRound || 0,
-    winnerPlayer: g.winner?.winnerPlayer ?? null,
-    summary: g.winner?.summary || '',
-    weight: gameWeight(g.players),
-    seats: result,
-    rec, // newGame options + every action, so the game can be replayed and learned from
-    synced: false,
-  });
+  db.games.push({ ...info, date: new Date().toISOString(), weight: gameWeight(info.players), seats: result, synced: false });
   saveDb();
   return result;
 }

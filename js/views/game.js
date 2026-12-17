@@ -14,7 +14,7 @@ import {
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
 import { levelOnBoard } from '../engine/search.js';
 import { stepIns } from '../engine/choices.js';
-import { recordGame, excludeGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, getOrCreateProfile, db as profileDb, saveDb } from '../profiles.js';
+import { recordGame, recordPastGame, excludeGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, getOrCreateProfile, db as profileDb, saveDb } from '../profiles.js';
 import { createRoom, joinRoom, pushGame, leaveRoom, roomFull, cleanCode, localTransport } from '../online/rooms.js';
 import { cloudConfigured, initCloud, onUser, currentUser, signIn, signOut, syncToCloud, cloudRating, firestoreTransport } from '../online/cloud.js';
 import { boardSvg } from './board-svg.js';
@@ -103,6 +103,7 @@ export function createGameView(root) {
   let localT = null;
   let cloudT = null;
   let onlineError = '';
+  let past = null; // the "Add a finished game" form: { open, each, seats: [{ name, level }], error, saved, text }
   const useLocalRooms = new URLSearchParams(location.search).has('local-rooms');
   const transport = () => (useLocalRooms ? (localT ??= localTransport()) : cloudConfigured() ? (cloudT ??= firestoreTransport()) : null);
   if (useLocalRooms) window.soiOnline = () => ({ online, G }); // test mode only: for checking sync
@@ -995,11 +996,41 @@ export function createGameView(root) {
       const vsText = AI_LEVELS.filter(([v]) => vs[v]).map(([v, l]) => `${l} ${vs[v].beat}–${vs[v].lostTo}`).join(', ');
       return `<tr><td>${esc(pr.name)}</td><td class="num">${eloOf(pr)}</td><td class="num">${pr.rating.games || 0}</td><td class="fine">${vsText || '–'}</td></tr>`;
     }).join('');
-    return `<details class="infoset"><summary>Ratings</summary>
+    return `<details class="infoset"${past ? ' open' : ''}><summary>Ratings</summary>
       <p class="fine">Every finishing place counts (Plackett-Luce); 5-player games count half. AI levels: ${levels}${LEVEL_RATINGS.measured ? '' : ' (targets until measured)'}.</p>
       ${rows ? `<table class="result-table"><tr><th>Player</th><th class="num">Rating</th><th class="num">Games</th><th>Finished ahead–behind vs AI</th></tr>${rows}</table>` : '<p class="fine">No rated games yet.</p>'}
+      ${pastGameForm()}
       <div class="actions"><button class="btn btn-small" data-act="export-games">Download all games and ratings</button></div>
     </details>`;
+  }
+
+  // A game played somewhere else: who played, in finishing order.
+  function pastGameForm() {
+    if (!past) return '<div class="actions"><button class="btn btn-small" data-act="past-open">Add a finished game</button></div>';
+    const n = past.seats.length; const [lo, hi] = factionsPerPlayer(n); const ord = (i) => ['1st', '2nd', '3rd'][i] || `${i + 1}th`;
+    const pick = (act, opts, v, label) => `<select data-act="${act}" aria-label="${label}">${opts.map(([x, t]) => `<option value="${x}"${String(x) === String(v) ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+    const rows = past.seats.map((s, i) => `<div class="row"><span>${ord(i)}</span><span class="row-r">
+      ${s.level ? '' : `<input class="name-input" type="text" maxlength="16" list="past-people" placeholder="Name" value="${esc(s.name)}" data-act="past-name" data-p="${i}" aria-label="${ord(i)} place name">`}
+      <select data-act="past-type" data-p="${i}" aria-label="${ord(i)} place: person or AI">${[['', 'Person'], ...AI_LEVELS.map(([v, l]) => [v, `${l} AI`])].map(([v, l]) => `<option value="${v}"${s.level === v ? ' selected' : ''}>${l}</option>`).join('')}</select></span></div>`).join('');
+    return `<div class="panel panel-card"><div class="mp-title">Add a finished game</div>
+      <p class="fine">For a game played at the table or on another device. Enter everyone in finishing order, winner first.</p>
+      <div class="row"><span>Players</span>${pick('past-players', [2, 3, 4, 5, 6, 7, 8].map((x) => [x, x]), n, 'Players')}</div>
+      ${hi > lo ? `<div class="row"><span>Factions each</span>${pick('past-each', [[lo, lo], [hi, hi]], past.each, 'Factions each')}</div>` : ''}
+      ${rows}<datalist id="past-people">${leaderboard().map((x) => `<option value="${esc(x.name)}"></option>`).join('')}</datalist>
+      ${past.error ? `<p class="error">${esc(past.error)}</p>` : ''}${past.text ? `<p class="fine" role="status">${esc(past.text)}</p>` : ''}
+      <div class="actions"><button class="btn btn-primary" data-act="past-add">Add to ratings</button>
+        ${past.saved ? '<button class="btn" data-act="past-undo">Undo last</button>' : ''}<button class="btn" data-act="past-close">Close</button></div></div>`;
+  }
+  const emptySeats = (n, old = []) => Array.from({ length: n }, (_, i) => old[i] || { name: '', level: '' });
+  function addPastGame() {
+    past.error = ''; past.text = '';
+    const seats = past.seats.map((s) => (s.level ? { name: `${AI_LEVELS.find(([v]) => v === s.level)[1]} AI`, type: 'ai', level: s.level } : { name: s.name.trim(), type: 'human', level: null }));
+    const [lo, hi] = factionsPerPlayer(seats.length);
+    try { past.saved = recordPastGame(seats, seats.map((_, i) => i + 1), hi > lo ? past.each : lo); } catch (e) { past.error = e.message; return; }
+    const done = profileDb.games.find((x) => x.id === past.saved);
+    past.text = `Added. ${done.seats.filter((x) => x.after != null).map((x) => `${x.name}: ${x.before} → ${x.after}`).join(', ')}.`;
+    past.seats = emptySeats(seats.length);
+    backup();
   }
 
   // Save the finished game once (ratings, full move list).
@@ -1470,6 +1501,11 @@ export function createGameView(root) {
         break;
       }
       case 'setup-name': return;
+      case 'past-name': case 'past-type': case 'past-players': case 'past-each': return;
+      case 'past-open': past = { each: 3, seats: emptySeats(2), error: '', text: '', saved: null }; break;
+      case 'past-close': past = null; break;
+      case 'past-add': addPastGame(); break;
+      case 'past-undo': if (excludeGame(past.saved)) { past.saved = null; past.error = ''; past.text = 'Taken back out of the ratings.'; backup(); } break;
       case 'setup-level': return;
       case 'online-name': case 'online-code': return;
       case 'online-signin': signIn().catch((err) => { onlineError = err.message; render(); }); return;
@@ -1666,6 +1702,9 @@ export function createGameView(root) {
 
   root.addEventListener('change', (e) => {
     const a = e.target.dataset.act;
+    if (a === 'past-players') { past.seats = emptySeats(Number(e.target.value), past.seats); render(); }
+    if (a === 'past-each') past.each = Number(e.target.value);
+    if (a === 'past-type') { past.seats[Number(e.target.dataset.p)].level = e.target.value; render(); }
     if (a === 'setup-board') { G.setup.board = e.target.value; persist(); render(); }
     if (a === 'setup-level') { const l = G.setup.levels || []; l[Number(e.target.dataset.p)] = e.target.value; G.setup.levels = l; persist(); }
     if (a === 'amt-set') { amount = parseInt(e.target.value, 10) || 0; render(); }
@@ -1680,6 +1719,7 @@ export function createGameView(root) {
   root.addEventListener('input', (e) => {
     if (e.target.dataset.act === 'online-code') joinCode = cleanCode(e.target.value);
     if (e.target.dataset.act === 'online-name') transport()?.setName?.(e.target.value.trim() || 'Player');
+    if (e.target.dataset.act === 'past-name') past.seats[Number(e.target.dataset.p)].name = e.target.value;
     if (e.target.dataset.act === 'setup-name') { G.setup.names[Number(e.target.dataset.p)] = e.target.value; persist(); }
   });
 
