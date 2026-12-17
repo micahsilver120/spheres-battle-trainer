@@ -419,6 +419,7 @@ export function createGameView(root) {
   function deal() {
     const s = G.setup;
     const n = setupFactions();
+    G.imported = false; // a new game, whatever was played here before
     G.colors = setupColors().slice();
     G.info = { ...infoDefaults(), ...(s.info || {}) };
     G.draft = {
@@ -1118,9 +1119,10 @@ export function createGameView(root) {
     const untracked = (G.result || []).some((r) => r.type === 'human' && r.after == null);
     return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(g.winner.summary)}</b>${g.bonusRound ? ` after ${g.bonusRound} bonus round${g.bonusRound === 1 ? '' : 's'}` : ''}</p>
       ${rows ? `<table class="result-table"><tr><th>Place</th><th>Player</th><th class="num">Rating</th></tr>${rows}</table>` : ''}
-      ${G.imported && !online ? '<p class="fine">This game was loaded from a file, so it is not rated.</p>' : G.excluded ? '<p class="fine">Left out of the ratings: everyone\'s rating is back to what it was before this game.</p>' : untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
+      ${G.imported && !online ? `<p class="fine">This game was loaded from a file, so it is not rated.${G.rec ? ' Every move was played here, so you can still count it.' : ''}</p>` : G.excluded ? '<p class="fine">Left out of the ratings: everyone\'s rating is back to what it was before this game.</p>' : untracked ? '<p class="fine">Type your name at setup (not "Player 1") to track your rating.</p>' : ''}
       <p class="fine">This game is saved on this device${G.result ? '' : ' (saving…)'}${currentUser() ? ' and backed up to your account' : ''}.</p>
       <div class="actions">${online ? '<button class="btn btn-primary" data-act="online-leave">Leave the room</button>' : '<button class="btn btn-primary" data-act="new">New game</button>'}
+        ${G.imported && !online && G.rec ? '<button class="btn" data-act="count-game">Count for ratings</button>' : ''}
         ${G.gameId && !G.excluded && (G.result || []).some((r) => r.after != null) ? '<button class="btn" data-act="exclude-game">Exclude from ratings</button>' : ''}</div></div>`;
   }
 
@@ -1529,6 +1531,10 @@ export function createGameView(root) {
         return;
       }
       case 'save-game': saveGameFile(); return;
+      case 'count-game':
+        if (online || !G.imported || !G.rec || g?.phase !== 'over') return;
+        G.imported = false; G.result = null; finishGame();
+        break;
       case 'exclude-game':
         if (!confirm('Leave this game out of the ratings? Each person\'s rating goes back to what it was before it.')) return;
         if (excludeGame(G.gameId)) { G.excluded = true; if (!online) persist(); backup(); }
@@ -1565,7 +1571,7 @@ export function createGameView(root) {
           break;
         }
         if (g && g.phase !== 'over' && !confirm('Abandon this game?')) return;
-        clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; G.levels = null; G.rec = null; G.result = null; thinking = null; undo = []; redo = []; resetSelection(); cardPlay = null; viewer = null; persist();
+        clearTimeout(aiTimer); aiTimer = null; G.g = null; G.draft = null; G.colors = null; G.types = null; G.levels = null; G.rec = null; G.result = null; G.imported = false; thinking = null; undo = []; redo = []; resetSelection(); cardPlay = null; viewer = null; persist();
         break;
       case 'undo':
         if (undo.length && g?.phase !== 'over') {
