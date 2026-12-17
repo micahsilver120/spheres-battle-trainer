@@ -14,6 +14,7 @@ import {
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
 import { levelOnBoard } from '../engine/search.js';
 import { stepIns } from '../engine/choices.js';
+import { isOwner } from '../online/owner.js';
 import { recordGame, recordPastGame, excludeGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, linkUser, profileOfUser, addPerson, setEmail, mergeProfiles, db as profileDb, saveDb } from '../profiles.js';
 import { createRoom, joinRoom, pushGame, leaveRoom, roomFull, cleanCode, localTransport } from '../online/rooms.js';
 import { cloudConfigured, initCloud, onUser, currentUser, signIn, signOut, syncToCloud, cloudRating, firestoreTransport } from '../online/cloud.js';
@@ -107,6 +108,7 @@ export function createGameView(root) {
   let editing = null; // whose email is being typed: { id, email, error }
   let setupError = '';
   let ratingsOpen = false;
+  let owner = false; // signed in as the site's owner: only they see Ratings and people's emails
   const useLocalRooms = new URLSearchParams(location.search).has('local-rooms');
   const transport = () => (useLocalRooms ? (localT ??= localTransport()) : cloudConfigured() ? (cloudT ??= firestoreTransport()) : null);
   if (useLocalRooms) window.soiOnline = () => ({ online, G }); // test mode only: for checking sync
@@ -421,7 +423,7 @@ export function createGameView(root) {
     const me = myProfile(); const people = leaderboard().sort((a, b) => (b === me) - (a === me) || a.name.localeCompare(b.name));
     const opt = (v, t, off = false) => `<option value="${v}"${v === value ? ' selected' : ''}${off ? ' disabled' : ''}>${esc(t)}</option>`;
     return `<select class="who" data-act="${act}" data-p="${p}" aria-label="${label}">${guest ? opt('', guest) : ''}
-      ${people.map((x) => opt(x.id, `${x.name}${x === me ? ' (you)' : ''}${x.email ? ` · ${x.email}` : ''}`, taken.includes(x.id) && x.id !== value)).join('')}
+      ${people.map((x) => opt(x.id, `${x.name}${x === me ? ' (you)' : ''}${owner && x.email ? ` · ${x.email}` : ''}`, taken.includes(x.id) && x.id !== value)).join('')}
       ${opt('new', 'New person…')}${ai ? AI_LEVELS.map(([v, l]) => opt(`ai:${v}`, `${l} AI`)).join('') : ''}</select>`;
   }
   const newPersonFields = (nameAct, emailAct, p, name, email) => `<div class="row"><input class="name-input" type="text" maxlength="24" placeholder="Name" value="${esc(name || '')}" data-act="${nameAct}" data-p="${p}" aria-label="New person's name">
@@ -1020,6 +1022,7 @@ export function createGameView(root) {
   }
 
   function ratingsPanel() {
+    if (!owner) return '';
     const people = leaderboard(); const me = myProfile();
     const levels = AI_LEVELS.map(([v, l]) => `${l} ${levelElo(v)}`).join(' · ');
     const rows = people.map((pr) => {
@@ -1801,6 +1804,10 @@ export function createGameView(root) {
   };
   if (cloudConfigured()) {
     initCloud();
+    onUser((u) => {
+      owner = false; past = null; editing = null;
+      isOwner(u).then((yes) => { if (yes && currentUser()?.id === u.id) { owner = true; if (root.isConnected) render(); } });
+    });
     onUser((u) => { if (u) { linkAccount(u); rejoin(); } else if (root.isConnected) render(); });
   } else if (useLocalRooms) rejoin();
 
