@@ -389,3 +389,7 @@ main:has(#view-game:not([hidden])) { max-width: none; padding: 8px 8px 0; }
 .seen-cards { margin: 4px 0 0; padding-left: 18px; }
 .seen-cards li { margin: 3px 0; }
 .row-r { min-width: 0; } .row-r .name-input { flex: 1 1 0; min-width: 0; width: 100%; }
+.who { width: 0; flex: 1 1 0; min-width: 0; background: var(--panel-2); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font-size: 15px; }
+.row > .name-input { width: 0; flex: 1 1 0; min-width: 0; }
+.result-table .link { padding: 2px 0; margin-right: 8px; }
+.email { overflow-wrap: anywhere; } .infoset, .panel { min-width: 0; }

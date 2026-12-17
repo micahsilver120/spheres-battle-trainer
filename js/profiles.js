@@ -30,7 +30,8 @@ export const isPlaceholder = (name) => /^(player|ai) \d+$/i.test(name.trim());
 
 export function findProfile(name) {
   if (!name || isPlaceholder(name)) return null;
-  return Object.values(db.profiles).find((p) => norm(p.name) === norm(name)) || null;
+  const all = Object.values(db.profiles);
+  return all.find((p) => norm(p.name) === norm(name)) || all.find((p) => p.aliases?.includes(norm(name))) || null;
 }
 
 export function getOrCreateProfile(name) {
@@ -41,6 +42,99 @@ export function getOrCreateProfile(name) {
     p = { id, name: name.trim(), rating: newRating(), created: new Date().toISOString(), uid: null };
     db.profiles[id] = p;
   }
+  return p;
+}
+
+// ----- accounts and emails: who is who -----------------------------------------------------
+// Emails stay on this device (and in a file you download): they are never sent to the cloud,
+// where everyone signed in could read them.
+const cleanEmail = (e) => (e || '').trim().toLowerCase();
+const byEmail = (email) => (cleanEmail(email) ? Object.values(db.profiles).find((p) => p.email === cleanEmail(email)) || null : null);
+export const profileOfUser = (uid) => (uid ? Object.values(db.profiles).find((p) => p.uid === uid) || null : null);
+
+// A new profile; someone else who already has that name keeps it.
+function newPerson(name) {
+  let free = name.trim();
+  for (let i = 2; findProfile(free); i++) free = `${name.trim()} (${i})`;
+  return getOrCreateProfile(free);
+}
+
+/** The profile of a Google account { id, name, email }: found by account, then email, then name, or new. */
+export function linkUser(u) {
+  const free = (p) => (p && !p.uid && (!p.email || p.email === cleanEmail(u.email)) ? p : null);
+  const p = profileOfUser(u.id) || free(byEmail(u.email)) || free(findProfile(u.name)) || newPerson(u.name);
+  if (!p) return null;
+  p.uid = u.id;
+  if (cleanEmail(u.email)) {
+    const other = byEmail(u.email);
+    if (other && other !== p) delete other.email; // the account's owner is the one with this email
+    p.email = cleanEmail(u.email);
+  }
+  return p;
+}
+
+export function setEmail(id, email) {
+  const e = cleanEmail(email); const p = db.profiles[id];
+  if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error('That email address doesn\'t look right.');
+  const other = byEmail(e);
+  if (other && other !== p) throw new Error(`${other.name} already has that email.`);
+  if (e) p.email = e; else delete p.email;
+  saveDb();
+}
+
+/** Someone new, with an email if known. The same name again is the same person, unless the email differs. */
+export function addPerson(name, email) {
+  if (!name?.trim() || isPlaceholder(name)) throw new Error('Type a name for every new person.');
+  const same = byEmail(email); const old = findProfile(name);
+  if (same && same !== old) throw new Error(`${same.name} already has that email: pick them from the list.`);
+  if (old && cleanEmail(email) && old.email && old.email !== cleanEmail(email)) throw new Error(`There is already a ${old.name} with another email. Add an initial to tell them apart.`);
+  const p = old || getOrCreateProfile(name);
+  try { if (cleanEmail(email)) setEmail(p.id, email); } catch (e) { if (!old) delete db.profiles[p.id]; throw e; }
+  saveDb();
+  return p;
+}
+
+/**
+ * Two profiles turn out to be one person: move every game of `fromId` to `intoId` and rate that
+ * person again over all of them, in order. Nobody else's rating changes. The old name keeps
+ * working as another name for them.
+ */
+export function mergeProfiles(fromId, intoId) {
+  const from = db.profiles[fromId]; const into = db.profiles[intoId];
+  if (!from || !into || from === into) return false;
+  if (from.uid && into.uid) throw new Error('Those are two different accounts.');
+  const gamesOf = (id) => db.games.filter((g) => g.seats.some((s) => s.profileId === id)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const theirs = gamesOf(fromId); const mine = gamesOf(intoId);
+  if (theirs.some((g) => mine.includes(g))) throw new Error(`${from.name} and ${into.name} played in the same game, so they can't be one person.`);
+  // One person's rating after a game, with everyone else as they were.
+  const replay = (g, i, rating) => rateGame(g.seats.map((s, k) => (k === i ? rating : s.ratingBefore || (s.type === 'ai' ? aiRating(s.level) : newRating()))), g.seats.map((s) => s.place), g.weight)[i];
+  const run = (list, start, write) => list.reduce((rating, g) => {
+    const i = g.seats.findIndex((s) => s.profileId === fromId || s.profileId === intoId); const s = g.seats[i];
+    const next = g.excluded ? rating : { ...replay(g, i, rating), games: (rating.games || 0) + 1 };
+    if (write) Object.assign(s, { profileId: intoId, ratingBefore: { ...rating }, before: toElo(rating), after: toElo(next) });
+    return next;
+  }, start);
+  // Their own games explain their rating: do them all again in order. If not (part of it came
+  // from another device), the moved games are added on top.
+  const start = mine[0]?.seats.find((s) => s.profileId === intoId).ratingBefore;
+  const whole = start && Math.abs(run(mine, { ...start }, false).mu - into.rating.mu) < 1e-6;
+  const order = whole ? [...mine, ...theirs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)) : theirs;
+  into.rating = { ...run(order, whole ? { ...start } : { ...into.rating }, true) };
+  if (from.email && !into.email) into.email = from.email;
+  into.aliases = [...new Set([...(into.aliases || []), ...(from.aliases || []), norm(from.name)])].filter((a) => a !== norm(into.name));
+  if (from.uid) into.uid = from.uid;
+  delete db.profiles[fromId];
+  saveDb();
+  return true;
+}
+
+// Who sits in a seat: a known profile, an online player's account, or the name typed.
+function personIn(seat) {
+  if (seat.profileId && db.profiles[seat.profileId]) return db.profiles[seat.profileId];
+  if (!seat.uid) return getOrCreateProfile(seat.name);
+  const named = findProfile(seat.name);
+  const p = profileOfUser(seat.uid) || (named && !named.uid ? named : newPerson(seat.name));
+  if (p) p.uid = seat.uid;
   return p;
 }
 
@@ -58,7 +152,7 @@ export const gameWeight = (players) => (players >= 5 ? 0.5 : 1);
 
 /**
  * Save a finished game and update the people's ratings.
- * seats[p] = { name, type: 'human' | 'ai', level }. rec = { opts, actions } (the full move list).
+ * seats[p] = { name, type: 'human' | 'ai', level, uid?, profileId? }. rec = { opts, actions } (the full move list).
  * Returns per player: place, and for tracked people the rating before and after.
  */
 export function recordGame(g, seats, rec, id) {
@@ -97,7 +191,7 @@ export function recordPastGame(seats, places, factionsEach, board = 'original') 
 const newId = () => `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 function rateAndSave(seats, place, info) {
-  const people = seats.map((s) => (s.type === 'human' ? getOrCreateProfile(s.name) : null));
+  const people = seats.map((s) => (s.type === 'human' ? personIn(s) : null));
   const before = seats.map((s, p) => (people[p] ? { ...people[p].rating } : aiRating(s.level)));
   const rated = people.some(Boolean);
   const after = rated ? rateGame(before, place, gameWeight(info.players)) : before;
