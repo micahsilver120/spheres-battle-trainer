@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { newRating, rateGame, toElo } from '../js/engine/ratings.js';
 
 const ROOT = new URL('../', import.meta.url);
+import { NEURAL_NET } from '../js/engine/search.js';
 const GAMES_FILE = new URL('reports/strength-games.jsonl', ROOT);
 const REPORT_FILE = new URL('reports/strength.md', ROOT);
 
@@ -62,7 +63,7 @@ async function workerMain() {
     const winners = w?.winnerPlayer != null ? [w.winnerPlayer]
       : [...new Set((w?.tied || []).map((f) => players[f]))];
     const { place } = playerPlaces(g);
-    parentPort.postMessage({ ...plan, winners, places: place, bonusRounds: g.bonusRound, secs: Math.round((Date.now() - t0) / 100) / 10 });
+    parentPort.postMessage({ ...plan, net: NEURAL_NET, winners, places: place, bonusRounds: g.bonusRound, secs: Math.round((Date.now() - t0) / 100) / 10 });
   });
 }
 
@@ -74,7 +75,10 @@ function readGames() {
 
 const pct = (x) => (Number.isFinite(x) ? `${Math.round(100 * x)}%` : '–');
 
-export function writeReport(games) {
+export function writeReport(allGames) {
+  // Neural's network changes as training improves it: only games with today's network count.
+  // (Games saved before networks were recorded used models/neural-v1.json.)
+  const games = allGames.filter((g) => !g.levels.includes('nn') || (g.net ?? 'models/neural-v1.json') === NEURAL_NET);
   const weightOf = (g) => SETUPS.find((s) => s.id === g.setup).weight;
   // Pairwise results: in each game the winner beats every player of another level. A tie
   // splits the win among the tied. Players who both lost say nothing about each other.
@@ -131,7 +135,7 @@ export function writeReport(games) {
   const lines = [];
   const totalHours = games.reduce((t, g) => t + g.secs, 0) / 3600;
   lines.push('# AI strength tournament', '');
-  lines.push(`${games.length} games so far (${totalHours.toFixed(1)} hours of computer time), original board. 5-player games count half in the combined numbers.`, '');
+  lines.push(`${games.length} games so far (${totalHours.toFixed(1)} hours of computer time), original board. Neural is ${NEURAL_NET}; ${allGames.length - games.length} games with an older network are left out. 5-player games count half in the combined numbers.`, '');
   lines.push('Levels: **Easy**, **Medium** and **Hard** are the search AI with more simulated games per decision. **Neural** looks a short way ahead and asks a trained network who is winning. **Rules** is the plain rule AI, kept only as a fixed baseline to measure against.', '');
   const TARGET = { rules: '', low: 1000, medium: 1120, high: 1240, nn: '' };
   lines.push('## Level rating (finishing places, Plackett-Luce): the official yardstick', '', 'The levels are judged on this rating. It uses every finishing place, not just wins; the same system player profiles use, and the rating shown on the Game page. Easy = 1000. Targets: Medium 1120 and Hard 1240 (a 120 gap is 2 games in 3; Hard vs Easy, 240, is 4 in 5).', '', '| Level | Rating | Target | Off by | Uncertainty (±) | Seats played |', '|---|---:|---:|---:|---:|---:|');
