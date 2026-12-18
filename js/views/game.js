@@ -12,7 +12,7 @@ import {
   roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf, playerPlaces,
 } from '../engine/index.js';
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
-import { levelOnBoard } from '../engine/search.js';
+import { levelOnBoard, isNetLevel } from '../engine/search.js';
 import { stepIns } from '../engine/choices.js';
 import { isOwner } from '../online/owner.js';
 import { recordGame, recordPastGame, excludeGame, findProfile, eloOf, leaderboard, recordVsAI, exportJson, isPlaceholder, linkUser, profileOfUser, addPerson, setEmail, mergeProfiles, db as profileDb, saveDb } from '../profiles.js';
@@ -28,7 +28,8 @@ const GAME_VERSION = 2;
 const MAX_UNDO = 30;
 // Actions that reveal something random or hidden: they can't be undone.
 const NO_UNDO = new Set(['roll', 'round', 'card', 'resolveCard', 'desperate']);
-const AI_LEVELS = [['low', 'Easy'], ['medium', 'Medium'], ['high', 'Hard'], ['nn', 'Neural']];
+// Original board: the network at four strengths. Updated board: the plain search (no network for it).
+const AI_LEVELS = [['nn-low', 'Easy'], ['nn-medium', 'Medium'], ['nn-high', 'Hard'], ['nn', 'Expert'], ['low', 'Easy'], ['medium', 'Medium'], ['high', 'Hard']];
 // The neural AI has only learned the original board.
 const levelsFor = (board) => AI_LEVELS.filter(([v]) => levelOnBoard(v, board) === v);
 const levelElo = (v) => `${LEVEL_RATINGS.measured && !LEVEL_RATINGS.estimated?.includes(v) ? '' : '~'}${LEVEL_RATINGS[v]}`;
@@ -424,7 +425,7 @@ export function createGameView(root) {
     const opt = (v, t, off = false) => `<option value="${v}"${v === value ? ' selected' : ''}${off ? ' disabled' : ''}>${esc(t)}</option>`;
     return `<select class="who" data-act="${act}" data-p="${p}" aria-label="${label}">${guest ? opt('', guest) : ''}
       ${people.map((x) => opt(x.id, `${x.name}${x === me ? ' (you)' : ''}${owner && x.email ? ` · ${x.email}` : ''}`, taken.includes(x.id) && x.id !== value)).join('')}
-      ${opt('new', 'New person…')}${ai ? AI_LEVELS.map(([v, l]) => opt(`ai:${v}`, `${l} AI`)).join('') : ''}</select>`;
+      ${opt('new', 'New person…')}${ai ? levelsFor('original').map(([v, l]) => opt(`ai:${v}`, `${l} AI`)).join('') : ''}</select>`;
   }
   const newPersonFields = (nameAct, emailAct, p, name, email) => `<div class="row"><input class="name-input" type="text" maxlength="24" placeholder="Name" value="${esc(name || '')}" data-act="${nameAct}" data-p="${p}" aria-label="New person's name">
       <input class="name-input" type="email" maxlength="80" placeholder="Email (optional)" value="${esc(email || '')}" data-act="${emailAct}" data-p="${p}" aria-label="New person's email"></div>`;
@@ -1024,7 +1025,7 @@ export function createGameView(root) {
   function ratingsPanel() {
     if (!owner) return '';
     const people = leaderboard(); const me = myProfile();
-    const levels = AI_LEVELS.map(([v, l]) => `${l} ${levelElo(v)}`).join(' · ');
+    const levels = levelsFor('original').map(([v, l]) => `${l} ${levelElo(v)}`).join(' · ');
     const rows = people.map((pr) => {
       const vs = recordVsAI(pr.id);
       const vsText = AI_LEVELS.filter(([v]) => vs[v]).map(([v, l]) => `${l} ${vs[v].beat}–${vs[v].lostTo}`).join(', ');
@@ -1141,12 +1142,12 @@ export function createGameView(root) {
     if (G.imported && !online) {
       // A game loaded from a file isn't rated (it may also finish online and be rated there).
       const { place } = playerPlaces(g);
-      G.result = Array.from({ length: g.players }, (_, p) => ({ player: p, name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? (G.levels?.[p] || 'medium') : null, place: place[p], before: null, after: null }));
+      G.result = Array.from({ length: g.players }, (_, p) => ({ player: p, name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? levelOnBoard(G.levels?.[p] || 'medium', g.board) : null, place: place[p], before: null, after: null }));
       persist();
       return;
     }
     const seats = Array.from({ length: g.players }, (_, p) => ({
-      name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? (G.levels?.[p] || 'medium') : null,
+      name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? levelOnBoard(G.levels?.[p] || 'medium', g.board) : null,
       ...(online && !useLocalRooms && online.room.seats[p]?.id ? { uid: online.room.seats[p].id } : {}), // online: the account, whatever the name
     }));
     const id = online ? `room-${online.code}-${online.room.created}` : `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -1461,7 +1462,7 @@ export function createGameView(root) {
   // Neural players decide about their cards themselves, also when it isn't their move.
   // keptStill: the moment they were last asked and did nothing, so they aren't asked twice.
   let keptStill = null;
-  const isNeural = (g) => (p) => isAI(p) && levelOnBoard(G.levels?.[p], g.board) === 'nn';
+  const isNeural = (g) => (p) => isAI(p) && isNetLevel(levelOnBoard(G.levels?.[p], g.board));
   const ruleAI = (g) => { const n = isNeural(g); return searchWorker() ? (p) => isAI(p) && !n(p) : isAI; };
   const momentOf = (g) => [g.round, g.drawn, g.log.length, g.phase, g.stack.length, g.turn?.used, g.battle?.rounds, g.battle?.pending ? g.battle.pending.events.length : -1].join('|');
   function neuralMayAct(g) {

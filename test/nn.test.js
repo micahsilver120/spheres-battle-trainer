@@ -83,4 +83,9 @@ test('the network the app plays with loads, and fits the original board', async 
   assert.equal(net.sizes[0], featureCount('original', net.version));
   assert.equal(levelOnBoard('nn', 'original'), 'nn');
   assert.equal(levelOnBoard('nn', 'updated'), 'high'); // not trained on that board
+  for (const [a, b] of [['low', 'nn-low'], ['medium', 'nn-medium'], ['high', 'nn-high']]) {
+    assert.equal(levelOnBoard(a, 'original'), b); // the same strength name plays the network there
+    assert.equal(levelOnBoard(b, 'updated'), a);
+    assert.equal(levelOnBoard(b, 'original'), b);
+  }
 });

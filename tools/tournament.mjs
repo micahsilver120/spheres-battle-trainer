@@ -18,10 +18,14 @@ import { NEURAL_NET } from '../js/engine/search.js';
 const GAMES_FILE = new URL('reports/strength-games.jsonl', ROOT);
 const REPORT_FILE = new URL('reports/strength.md', ROOT);
 
-export const LEVEL_IDS = ['rules', 'low', 'medium', 'high', 'nn'];
-// New games are between the levels people can pick; Rules has been measured enough.
-const PLAYING = LEVEL_IDS.filter((l) => l !== 'rules');
-const LEVEL_NAMES = { rules: 'Rules (baseline)', low: 'Easy', medium: 'Medium', high: 'Hard', nn: 'Neural' };
+export const LEVEL_IDS = ['rules', 'low', 'medium', 'high', 'nn-low', 'nn-medium', 'nn-high', 'nn'];
+// New games (from 2026-12-18) are between the network levels people pick on the original board,
+// plus plain Hard as the bridge to the older games. Rules, Easy and Medium are measured enough.
+const PLAYING = ['high', 'nn-low', 'nn-medium', 'nn-high', 'nn'];
+const LEVEL_NAMES = { rules: 'Rules (baseline)', low: 'Easy (plain search)', medium: 'Medium (plain search)', high: 'Hard (plain search)', 'nn-low': 'Easy (network)', 'nn-medium': 'Medium (network)', 'nn-high': 'Hard (network)', nn: 'Expert (network)' };
+const NET_LEVELS = LEVEL_IDS.filter((l) => l.startsWith('nn'));
+// Shown in the app until a level has played 20 tournament seats.
+const ESTIMATE = { 'nn-low': 1250, 'nn-medium': 1350, 'nn-high': 1430, nn: 1487 };
 // Every setup the user plays. weight: how much it counts in the combined numbers
 // (5-player games are rare for this group, so they count half).
 export const SETUPS = [
@@ -78,7 +82,7 @@ const pct = (x) => (Number.isFinite(x) ? `${Math.round(100 * x)}%` : '–');
 export function writeReport(allGames) {
   // Neural's network changes as training improves it: only games with today's network count.
   // (Games saved before networks were recorded used models/neural-v1.json.)
-  const games = allGames.filter((g) => !g.levels.includes('nn') || (g.net ?? 'models/neural-v1.json') === NEURAL_NET);
+  const games = allGames.filter((g) => !g.levels.some((l) => l.startsWith('nn')) || (g.net ?? 'models/neural-v1.json') === NEURAL_NET);
   const weightOf = (g) => SETUPS.find((s) => s.id === g.setup).weight;
   // Pairwise results: in each game the winner beats every player of another level. A tie
   // splits the win among the tied. Players who both lost say nothing about each other.
@@ -137,7 +141,7 @@ export function writeReport(allGames) {
   lines.push('# AI strength tournament', '');
   lines.push(`${games.length} games so far (${totalHours.toFixed(1)} hours of computer time), original board. Neural is ${NEURAL_NET}; ${allGames.length - games.length} games with an older network are left out. 5-player games count half in the combined numbers.`, '');
   lines.push('Levels: **Easy**, **Medium** and **Hard** are the search AI with more simulated games per decision. **Neural** looks a short way ahead and asks a trained network who is winning. **Rules** is the plain rule AI, kept only as a fixed baseline to measure against.', '');
-  const TARGET = { rules: '', low: 1000, medium: 1120, high: 1240, nn: '' };
+  const TARGET = { rules: '', low: 1000, medium: 1120, high: 1240, 'nn-low': 1240, 'nn-medium': 1360, 'nn-high': 1480, nn: '' };
   lines.push('## Level rating (finishing places, Plackett-Luce): the official yardstick', '', 'The levels are judged on this rating. It uses every finishing place, not just wins; the same system player profiles use, and the rating shown on the Game page. Easy = 1000. Targets: Medium 1120 and Hard 1240 (a 120 gap is 2 games in 3; Hard vs Easy, 240, is 4 in 5).', '', '| Level | Rating | Target | Off by | Uncertainty (±) | Seats played |', '|---|---:|---:|---:|---:|---:|');
   for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${plElo[a]} | ${TARGET[a]} | ${TARGET[a] === '' || a === 'low' ? '' : (plElo[a] - TARGET[a] > 0 ? '+' : '') + (plElo[a] - TARGET[a])} | ${Math.round(2 * pl[a].sigma * 400 / (Math.LN10 * Math.SQRT2 * (25 / 6)))} | ${pl[a].games || 0} |`);
   lines.push('', '## Head-to-head rating (wins only), tracked for information', '', 'Not used to judge the levels, but kept because it shows who actually wins. Chess Elo scale, Easy at 1000.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
@@ -165,11 +169,11 @@ export function writeReport(allGames) {
   writeFileSync(REPORT_FILE, `${lines.join('\n')}\n`);
   // Once there are enough games, the app shows these measured ratings.
   if (games.length >= 50) {
-    const few = (pl.nn.games || 0) < 20 ? ['nn'] : []; // until then: the estimate from 21 of 28 against Hard
+    const few = NET_LEVELS.filter((l) => (pl[l].games || 0) < 20);
     writeFileSync(new URL('js/engine/level-ratings.js', ROOT), `// Elo rating of each AI level, Easy = 1000 (the chess scale: +120 wins 2 games in 3).
 // Plackett-Luce ratings (every finishing place) measured by tools/tournament.mjs from ${games.length} games; it rewrites this file.
 // Levels in "estimated" have played too few tournament games to be rated.
-export const LEVEL_RATINGS = ${JSON.stringify({ measured: true, games: games.length, ...plElo, ...(few.length ? { nn: 1320, estimated: few } : {}) })};
+export const LEVEL_RATINGS = ${JSON.stringify({ measured: true, games: games.length, ...plElo, ...Object.fromEntries(few.map((l) => [l, ESTIMATE[l]])), ...(few.length ? { estimated: few } : {}) })};
 `);
   }
   return { elo, plElo };

@@ -22,12 +22,24 @@ export const LEVELS = {
   high: { label: 'Hard', playouts: 320, ms: 4000 },
   // Neural: each simulated game is played only `depth` steps ahead, then the value network
   // (nn.js, loaded with setValueNet) says who is winning. Original board only.
-  nn: { label: 'Neural', playouts: 640, depth: 40, ms: 2000 },
+  nn: { label: 'Expert', playouts: 640, depth: 40, ms: 2000 },
+  // On the original board Easy, Medium and Hard are the network too, with fewer looks each
+  // (2026-12-18: the plain search levels were too easy). Measured by tools/tournament.mjs.
+  'nn-low': { label: 'Easy', playouts: 20, depth: 40, ms: 300 },
+  'nn-medium': { label: 'Medium', playouts: 80, depth: 40, ms: 700 },
+  'nn-high': { label: 'Hard', playouts: 240, depth: 40, ms: 1300 },
 };
+/** Does this level use the value network? */
+export const isNetLevel = (level) => typeof level === 'string' && level.startsWith('nn');
+// The same strength names on each board: the network only knows the original board.
+const ON_ORIGINAL = { low: 'nn-low', medium: 'nn-medium', high: 'nn-high' };
+const WITHOUT_NET = { 'nn-low': 'low', 'nn-medium': 'medium', 'nn-high': 'high', nn: 'high' };
+/** The plain search level that stands in when the network isn't there. */
+export const withoutNet = (level) => WITHOUT_NET[level] ?? level;
 /** The network the app and the tournament play with (from the project folder). */
 export const NEURAL_NET = 'models/neural-v3.json'; // b3, 2026-12-18: beat b2 59% (see TRAINING.md)
 /** The level that can really be played on this board: the network only knows the original one. */
-export const levelOnBoard = (level, board) => (level === 'nn' && board !== 'original' ? 'high' : level);
+export const levelOnBoard = (level, board) => (board === 'original' ? ON_ORIGINAL[level] ?? level : withoutNet(level));
 
 const solvers = new Map();
 const odds = (specialDice, a, d) => {
@@ -234,7 +246,7 @@ function tryOptions(state, player, options, budget, seed, known = 0) {
  */
 export function mixedAction(state, isAI, levelOf, useTime = false, extra = null) {
   const { before = null, ownCards = null, ...more } = extra || {};
-  const neural = (q) => isAI(q) && levelOf(q) === 'nn' && (!ownCards || ownCards(q));
+  const neural = (q) => isAI(q) && isNetLevel(levelOf(q)) && (!ownCards || ownCards(q));
   for (let q = 0; q < state.players; q++) if (neural(q)) return neuralStep(state, isAI, neural, levelOf, useTime, more, before);
   const p = state.phase === 'actions' && state.turn ? playerOf(state, state.turn.faction)
     : state.phase === 'mobilize' ? playerOf(state, mobilizingFaction(state)) : null;
@@ -261,7 +273,7 @@ function neuralStep(state, isAI, neural, levelOf, useTime, more, before) {
   let own = null; // what before() said about the player now thinking
   const think = (p, options, part = 1) => {
     const seed = (state.rng ^ 0x9e3779b9 ^ Math.imul(p + 1, 0x2545f491)) >>> 0;
-    const b = budgetOf('nn', useTime, { ...more, ...own });
+    const b = budgetOf(levelOf(p), useTime, { ...more, ...own });
     if (b.playouts) b.playouts = Math.ceil(b.playouts * part); if (b.ms) b.ms *= part;
     const best = tryOptions(state, p, options, b, seed);
     // Research, Diplomacy and Nuclear Missile have a second choice, made once the cards are shown.
