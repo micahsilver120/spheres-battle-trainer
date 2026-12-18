@@ -1,6 +1,6 @@
 # AI strength tournament
 
-471 games so far (54.5 hours of computer time), original board. Neural is models/neural-v3.json; 179 games with an older network are left out. 5-player games count half in the combined numbers.
+771 games so far (76.4 hours of computer time), original board. Neural is models/neural-v3.json; 179 games with an older network are left out. 5-player games count half in the combined numbers.
 
 Levels: **Easy**, **Medium** and **Hard** are the search AI with more simulated games per decision. **Neural** looks a short way ahead and asks a trained network who is winning. **Rules** is the plain rule AI, kept only as a fixed baseline to measure against.
 
@@ -10,11 +10,11 @@ The levels are judged on this rating. It uses every finishing place, not just wi
 
 | Level | Rating | Target | Off by | Uncertainty (±) | Seats played |
 |---|---:|---:|---:|---:|---:|
-| Rules (baseline) | 896 |  |  | 112 | 277 |
-| Easy | 1000 | 1000 |  | 89 | 386 |
-| Medium | 1131 | 1120 | +11 | 88 | 401 |
-| Hard | 1168 | 1240 | -72 | 90 | 407 |
-| Neural | 1051 |  |  | 491 | 0 |
+| Rules (baseline) | 916 |  |  | 112 | 277 |
+| Easy | 1000 | 1000 |  | 77 | 619 |
+| Medium | 1122 | 1120 | +2 | 73 | 661 |
+| Hard | 1193 | 1240 | -47 | 74 | 659 |
+| Neural | 1487 |  |  | 114 | 215 |
 
 ## Head-to-head rating (wins only), tracked for information
 
@@ -22,11 +22,11 @@ Not used to judge the levels, but kept because it shows who actually wins. Chess
 
 | Level | Rating | Expected vs Easy | vs Medium | vs Hard |
 |---|---:|---:|---:|---:|
-| Rules (baseline) | 889 | 35% | 27% | 18% |
-| Easy | 1000 |  | 41% | 30% |
-| Medium | 1061 | 59% |  | 38% |
-| Hard | 1149 | 70% | 62% |  |
-| Neural | 1083 | 62% | 53% | 41% |
+| Rules (baseline) | 898 | 36% | 26% | 18% |
+| Easy | 1000 |  | 39% | 28% |
+| Medium | 1076 | 61% |  | 38% |
+| Hard | 1162 | 72% | 62% |  |
+| Neural | 1367 | 89% | 84% | 76% |
 
 ## Head to head, 1 vs 1 games
 
@@ -35,10 +35,10 @@ Share of games won (number of games in brackets).
 | Row beats column | Rules (baseline) | Easy | Medium | Hard | Neural |
 |---|---:|---:|---:|---:|---:|
 | Rules (baseline) |  | 35% (26) | 11% (18) | 4% (27) | – |
-| Easy | 65% (26) |  | 48% (52) | 29% (42) | – |
-| Medium | 89% (18) | 52% (52) |  | 44% (36) | – |
-| Hard | 96% (27) | 71% (42) | 56% (36) |  | – |
-| Neural | – | – | – | – |  |
+| Easy | 65% (26) |  | 45% (69) | 26% (61) | 0% (21) |
+| Medium | 89% (18) | 55% (69) |  | 33% (61) | 14% (21) |
+| Hard | 96% (27) | 74% (61) | 67% (61) |  | 6% (17) |
+| Neural | – | 100% (21) | 86% (21) | 94% (17) |  |
 
 ## All setups combined
 
@@ -47,10 +47,10 @@ Whenever one of the two won the game, how often it was the row level (number of 
 | Row beats column | Rules (baseline) | Easy | Medium | Hard | Neural |
 |---|---:|---:|---:|---:|---:|
 | Rules (baseline) |  | 42% (84) | 26% (98) | 14% (121) | – |
-| Easy | 58% (84) |  | 45% (171) | 29% (161) | – |
-| Medium | 74% (98) | 55% (171) |  | 41% (179) | – |
-| Hard | 86% (121) | 71% (161) | 59% (179) |  | – |
-| Neural | – | – | – | – |  |
+| Easy | 58% (84) |  | 40% (244) | 29% (237) | 11% (83) |
+| Medium | 74% (98) | 60% (244) |  | 39% (264) | 15% (112) |
+| Hard | 86% (121) | 71% (237) | 61% (264) |  | 25% (101) |
+| Neural | – | 89% (83) | 85% (112) | 75% (101) |  |
 
 ## By setup
 
@@ -58,9 +58,9 @@ Share of games each level won, against a fair share for that setup.
 
 | Setup | Games | Fair share | Rules (baseline) | Easy | Medium | Hard | Neural | Avg minutes per game |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 vs 1, 3 factions each | 101 | 50% | 10% (40) | 46% (61) | 57% (47) | 78% (54) | – | 7.1 |
-| 1 vs 1, 4 factions each | 100 | 50% | 26% (31) | 44% (59) | 54% (59) | 67% (51) | – | 7.5 |
-| 3 players, 2 factions each | 95 | 33% | 19% (52) | 28% (86) | 36% (73) | 47% (74) | – | 7.5 |
-| 4 players, 2 factions each | 91 | 25% | 13% (76) | 18% (85) | 24% (98) | 40% (105) | – | 7.4 |
-| 5 players, 1 faction each (counts half) | 84 | 20% | 10% (78) | 17% (95) | 23% (124) | 25% (123) | – | 5.0 |
+| 1 vs 1, 3 factions each | 161 | 50% | 10% (40) | 38% (88) | 45% (80) | 72% (86) | 93% (28) | 6.3 |
+| 1 vs 1, 4 factions each | 160 | 50% | 26% (31) | 35% (89) | 46% (89) | 64% (80) | 94% (31) | 6.4 |
+| 3 players, 2 factions each | 155 | 33% | 19% (52) | 22% (122) | 33% (121) | 41% (122) | 58% (48) | 6.4 |
+| 4 players, 2 factions each | 151 | 25% | 13% (76) | 14% (140) | 23% (167) | 34% (170) | 51% (51) | 6.3 |
+| 5 players, 1 faction each (counts half) | 144 | 20% | 10% (78) | 17% (180) | 19% (204) | 23% (201) | 37% (57) | 4.3 |
 
