@@ -100,6 +100,7 @@ Card counts read from the sheets:
 - [x] Search AI on top of the engine, with difficulty levels
 - [ ] Learned AI trained by self-play (approved as step 2: the neural network above)
 
+- [ ] After the tournament (started 2026-12-18): duel neural-v3 against neural-v1 (`node tools/gate.mjs --model models/neural-v3.json --against models/neural-v1.json --max 400 --playouts 320`), then card scores with `tools/cards.mjs --model models/neural-v3.json --games 300`, then rebuild Easy/Medium/Hard on the network (fewer looks = weaker) so Hard is clearly harder
 ## Balance testing
 
 ### Questions to answer
