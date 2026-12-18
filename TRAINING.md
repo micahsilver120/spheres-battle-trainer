@@ -12,7 +12,7 @@ node tools/learn.mjs
 
 ## Where it stands (2026-12-14)
 
-`models/neural-v2.json` (b2, in the app since 2026-12-17) is the Neural level now: b0 beat neural-v1 57%, b1 beat b0 60%, b2 beat b1 54% (all in every game size, and each held up against Easy, Medium and Hard). Not rated in the tournament yet. Before that, `models/neural-v1.json` was the Neural level. The tournament (300 new games, 650 in all) rates it **1218**, plus or minus about 105; Hard is 1193, Medium 1126, Easy 1000. It is clearly strong 1 vs 1 (15 of 21 against Hard) and with 5 players, and only average with 4 (24% of games won, 25% is a fair share).
+`models/neural-v3.json` (b3, in the app since 2026-12-18) is the Neural level now: b0 beat neural-v1 57%, b1 beat b0 60%, b2 beat b1 54%, b3 beat b2 59%; b4 did not beat b3 (51%) (all in every game size, and each held up against Easy, Medium and Hard). Not rated in the tournament yet. Before that, `models/neural-v1.json` was the Neural level. The tournament (300 new games, 650 in all) rates it **1218**, plus or minus about 105; Hard is 1193, Medium 1126, Easy 1000. It is clearly strong 1 vs 1 (15 of 21 against Hard) and with 5 players, and only average with 4 (24% of games won, 25% is a fair share).
 
 ### New method, 2026-12-14
 

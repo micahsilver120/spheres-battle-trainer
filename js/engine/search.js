@@ -25,7 +25,7 @@ export const LEVELS = {
   nn: { label: 'Neural', playouts: 640, depth: 40, ms: 2000 },
 };
 /** The network the app and the tournament play with (from the project folder). */
-export const NEURAL_NET = 'models/neural-v2.json'; // b2, 2026-12-16: beat neural-v1 by way of b0 and b1 (see TRAINING.md)
+export const NEURAL_NET = 'models/neural-v3.json'; // b3, 2026-12-18: beat b2 59% (see TRAINING.md)
 /** The level that can really be played on this board: the network only knows the original one. */
 export const levelOnBoard = (level, board) => (level === 'nn' && board !== 'original' ? 'high' : level);
 
