@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { newRating, rateGame, toElo } from '../js/engine/ratings.js';
 
 const ROOT = new URL('../', import.meta.url);
-import { NEURAL_NET } from '../js/engine/search.js';
+import { NEURAL_NET, LEVELS } from '../js/engine/search.js';
 const GAMES_FILE = new URL('reports/strength-games.jsonl', ROOT);
 const REPORT_FILE = new URL('reports/strength.md', ROOT);
 
@@ -25,7 +25,7 @@ const PLAYING = ['high', 'nn-low', 'nn-medium', 'nn-high', 'nn'];
 const LEVEL_NAMES = { rules: 'Rules (baseline)', low: 'Easy (plain search)', medium: 'Medium (plain search)', high: 'Hard (plain search)', 'nn-low': 'Easy (network)', 'nn-medium': 'Medium (network)', 'nn-high': 'Hard (network)', nn: 'Expert (network)' };
 const NET_LEVELS = LEVEL_IDS.filter((l) => l.startsWith('nn'));
 // Shown in the app until a level has played 20 tournament seats.
-const ESTIMATE = { 'nn-low': 1250, 'nn-medium': 1350, 'nn-high': 1430, nn: 1487 };
+const ESTIMATE = { 'nn-low': 1173, 'nn-medium': 1277, 'nn-high': 1390, nn: 1450 };
 // Every setup the user plays. weight: how much it counts in the combined numbers
 // (5-player games are rare for this group, so they count half).
 export const SETUPS = [
@@ -51,7 +51,7 @@ function planGame(i) {
 // ----- worker: plays one game at a time ----------------------------------------------------
 async function workerMain() {
   const { newGame, applyAction, activeFaction, playerPlaces } = await import('../js/engine/index.js');
-  const { mixedAction, NEURAL_NET } = await import('../js/engine/search.js');
+  const { mixedAction, NEURAL_NET, LEVELS } = await import('../js/engine/search.js');
   const { Net, setValueNet } = await import('../js/engine/nn.js');
   setValueNet(Net.fromJSON(JSON.parse(readFileSync(new URL(NEURAL_NET, ROOT), 'utf8'))));
   parentPort.on('message', (plan) => {
@@ -74,7 +74,7 @@ async function workerMain() {
     const winners = w?.winnerPlayer != null ? [w.winnerPlayer]
       : [...new Set((w?.tied || []).map((f) => players[f]))];
     const { place } = playerPlaces(g);
-    parentPort.postMessage({ ...plan, net: NEURAL_NET, winners, places: place, think: think.map((x) => Math.round(x / 100) / 10), turns, bonusRounds: g.bonusRound, secs: Math.round((Date.now() - t0) / 100) / 10 });
+    parentPort.postMessage({ ...plan, net: NEURAL_NET, looks: Object.fromEntries(NET_LEVELS.map((l) => [l, LEVELS[l].playouts])), winners, places: place, think: think.map((x) => Math.round(x / 100) / 10), turns, bonusRounds: g.bonusRound, secs: Math.round((Date.now() - t0) / 100) / 10 });
   });
 }
 
@@ -89,7 +89,10 @@ const pct = (x) => (Number.isFinite(x) ? `${Math.round(100 * x)}%` : '–');
 export function writeReport(allGames) {
   // Neural's network changes as training improves it: only games with today's network count.
   // (Games saved before networks were recorded used models/neural-v1.json.)
-  const games = allGames.filter((g) => !g.levels.some((l) => l.startsWith('nn')) || (g.net ?? 'models/neural-v1.json') === NEURAL_NET);
+  // Likewise each network level's number of looks (games before 2026-12-19 noon: 20/80/240/640).
+  const OLD_LOOKS = { 'nn-low': 20, 'nn-medium': 80, 'nn-high': 240, nn: 640 };
+  const games = allGames.filter((g) => !g.levels.some((l) => l.startsWith('nn')) || ((g.net ?? 'models/neural-v1.json') === NEURAL_NET
+    && g.levels.every((l) => !l.startsWith('nn') || (g.looks ?? OLD_LOOKS)[l] === LEVELS[l].playouts)));
   const weightOf = (g) => SETUPS.find((s) => s.id === g.setup).weight;
   // Pairwise results: in each game the winner beats every player of another level. A tie
   // splits the win among the tied. Players who both lost say nothing about each other.
@@ -148,7 +151,7 @@ export function writeReport(allGames) {
   lines.push('# AI strength tournament', '');
   lines.push(`${games.length} games so far (${totalHours.toFixed(1)} hours of computer time), original board. Neural is ${NEURAL_NET}; ${allGames.length - games.length} games with an older network are left out. 5-player games count half in the combined numbers.`, '');
   lines.push('Levels: **Easy**, **Medium** and **Hard** are the search AI with more simulated games per decision. **Neural** looks a short way ahead and asks a trained network who is winning. **Rules** is the plain rule AI, kept only as a fixed baseline to measure against.', '');
-  const TARGET = { rules: '', low: 1000, medium: 1120, high: 1240, 'nn-low': 1240, 'nn-medium': 1360, 'nn-high': 1480, nn: '' };
+  const TARGET = { rules: '', low: 1000, medium: 1120, high: 1240, 'nn-low': '', 'nn-medium': '', 'nn-high': '', nn: '' };
   lines.push('## Level rating (finishing places, Plackett-Luce): the official yardstick', '', 'The levels are judged on this rating. It uses every finishing place, not just wins; the same system player profiles use, and the rating shown on the Game page. Easy = 1000. Targets: Medium 1120 and Hard 1240 (a 120 gap is 2 games in 3; Hard vs Easy, 240, is 4 in 5).', '', '| Level | Rating | Target | Off by | Uncertainty (±) | Seats played |', '|---|---:|---:|---:|---:|---:|');
   for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${plElo[a]} | ${TARGET[a]} | ${TARGET[a] === '' || a === 'low' ? '' : (plElo[a] - TARGET[a] > 0 ? '+' : '') + (plElo[a] - TARGET[a])} | ${Math.round(2 * pl[a].sigma * 400 / (Math.LN10 * Math.SQRT2 * (25 / 6)))} | ${pl[a].games || 0} |`);
   // Seconds of thinking per turn, from the games that recorded it (2026-12-19 on), on this computer.

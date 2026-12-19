@@ -22,12 +22,13 @@ export const LEVELS = {
   high: { label: 'Hard', playouts: 320, ms: 4000 },
   // Neural: each simulated game is played only `depth` steps ahead, then the value network
   // (nn.js, loaded with setValueNet) says who is winning. Original board only.
-  nn: { label: 'Expert', playouts: 640, depth: 40, ms: 2000 },
+  nn: { label: 'Expert', playouts: 2560, depth: 40, ms: 6000 },
   // On the original board Easy, Medium and Hard are the network too, with fewer looks each
-  // (2026-12-18: the plain search levels were too easy). Measured by tools/tournament.mjs.
+  // (2026-12-18: the plain search levels were too easy). Measured by tools/tournament.mjs:
+  // 2026-12-19 with 20/80/240/640 looks they rated 1173/1277/1347/1390, so Hard and Expert got more.
   'nn-low': { label: 'Easy', playouts: 20, depth: 40, ms: 300 },
   'nn-medium': { label: 'Medium', playouts: 80, depth: 40, ms: 700 },
-  'nn-high': { label: 'Hard', playouts: 240, depth: 40, ms: 1300 },
+  'nn-high': { label: 'Hard', playouts: 640, depth: 40, ms: 2000 },
 };
 /** Does this level use the value network? */
 export const isNetLevel = (level) => typeof level === 'string' && level.startsWith('nn');
