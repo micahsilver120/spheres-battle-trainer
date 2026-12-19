@@ -59,15 +59,22 @@ async function workerMain() {
     const setup = SETUPS.find((s) => s.id === plan.setup);
     const players = Array.from({ length: setup.factions }, (_, f) => f % setup.players);
     const g = newGame({ players, seed: plan.seed, board: plan.board });
+    // Thinking time on each player's turns (from its turn card until the next one), and how many turns.
+    const think = new Array(setup.players).fill(0); const turns = new Array(setup.players).fill(0); let turnOf = null;
     for (let n = 0; n < 200000 && g.phase !== 'over'; n++) {
       if (g.phase === 'actions' && !g.turn && !g.stack.length) { activeFaction(g); continue; }
-      applyAction(g, mixedAction(g, () => true, (p) => plan.levels[p]));
+      const mover = g.turn ? players[g.turn.faction] : null;
+      if (g.turn && turnOf !== g.drawn) { turnOf = g.drawn; turns[mover]++; }
+      const t = performance.now();
+      const a = mixedAction(g, () => true, (p) => plan.levels[p]);
+      if (mover !== null) think[mover] += performance.now() - t;
+      applyAction(g, a);
     }
     const w = g.winner;
     const winners = w?.winnerPlayer != null ? [w.winnerPlayer]
       : [...new Set((w?.tied || []).map((f) => players[f]))];
     const { place } = playerPlaces(g);
-    parentPort.postMessage({ ...plan, net: NEURAL_NET, winners, places: place, bonusRounds: g.bonusRound, secs: Math.round((Date.now() - t0) / 100) / 10 });
+    parentPort.postMessage({ ...plan, net: NEURAL_NET, winners, places: place, think: think.map((x) => Math.round(x / 100) / 10), turns, bonusRounds: g.bonusRound, secs: Math.round((Date.now() - t0) / 100) / 10 });
   });
 }
 
@@ -144,6 +151,13 @@ export function writeReport(allGames) {
   const TARGET = { rules: '', low: 1000, medium: 1120, high: 1240, 'nn-low': 1240, 'nn-medium': 1360, 'nn-high': 1480, nn: '' };
   lines.push('## Level rating (finishing places, Plackett-Luce): the official yardstick', '', 'The levels are judged on this rating. It uses every finishing place, not just wins; the same system player profiles use, and the rating shown on the Game page. Easy = 1000. Targets: Medium 1120 and Hard 1240 (a 120 gap is 2 games in 3; Hard vs Easy, 240, is 4 in 5).', '', '| Level | Rating | Target | Off by | Uncertainty (±) | Seats played |', '|---|---:|---:|---:|---:|---:|');
   for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${plElo[a]} | ${TARGET[a]} | ${TARGET[a] === '' || a === 'low' ? '' : (plElo[a] - TARGET[a] > 0 ? '+' : '') + (plElo[a] - TARGET[a])} | ${Math.round(2 * pl[a].sigma * 400 / (Math.LN10 * Math.SQRT2 * (25 / 6)))} | ${pl[a].games || 0} |`);
+  // Seconds of thinking per turn, from the games that recorded it (2026-12-19 on), on this computer.
+  lines.push('', '## Time per turn', '', 'Average seconds an AI level thinks during one of its turns (turn card to the next), on the computer that ran the tournament: a desktop browser is about as fast, a phone slower.', '', '| Level | Seconds per turn | Turns measured |', '|---|---:|---:|');
+  for (const a of LEVEL_IDS) {
+    let secs = 0; let n = 0;
+    for (const g of games) if (g.think) g.levels.forEach((l, p) => { if (l === a) { secs += g.think[p]; n += g.turns[p]; } });
+    if (n) lines.push(`| ${LEVEL_NAMES[a]} | ${(secs / n).toFixed(1)} | ${n} |`);
+  }
   lines.push('', '## Head-to-head rating (wins only), tracked for information', '', 'Not used to judge the levels, but kept because it shows who actually wins. Chess Elo scale, Easy at 1000.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
   for (const a of LEVEL_IDS) lines.push(`| ${LEVEL_NAMES[a]} | ${elo[a]} | ${a === 'low' ? '' : pct(predicted(a, 'low'))} | ${a === 'medium' ? '' : pct(predicted(a, 'medium'))} | ${a === 'high' ? '' : pct(predicted(a, 'high'))} |`);
   lines.push('');
