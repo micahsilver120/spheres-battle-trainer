@@ -158,7 +158,8 @@ export function writeReport(allGames) {
   lines.push('', '## Time per turn', '', 'Average seconds an AI level thinks during one of its turns (turn card to the next), on the computer that ran the tournament: a desktop browser is about as fast, a phone slower.', '', '| Level | Seconds per turn | Turns measured |', '|---|---:|---:|');
   for (const a of LEVEL_IDS) {
     let secs = 0; let n = 0;
-    for (const g of games) if (g.think) g.levels.forEach((l, p) => { if (l === a) { secs += g.think[p]; n += g.turns[p]; } });
+    // A game during which the computer slept counts that time as thinking: leave such games out.
+    for (const g of games) if (g.think && g.secs < 3600) g.levels.forEach((l, p) => { if (l === a) { secs += g.think[p]; n += g.turns[p]; } });
     if (n) lines.push(`| ${LEVEL_NAMES[a]} | ${(secs / n).toFixed(1)} | ${n} |`);
   }
   lines.push('', '## Head-to-head rating (wins only), tracked for information', '', 'Not used to judge the levels, but kept because it shows who actually wins. Chess Elo scale, Easy at 1000.', '', '| Level | Rating | Expected vs Easy | vs Medium | vs Hard |', '|---|---:|---:|---:|---:|');
