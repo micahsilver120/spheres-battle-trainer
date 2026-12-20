@@ -1,6 +1,6 @@
 # AI strength tournament
 
-671 games so far (88.7 hours of computer time), original board. Neural is models/neural-v3.json; 579 games with an older network are left out. 5-player games count half in the combined numbers.
+971 games so far (244.8 hours of computer time), original board. Neural is models/neural-v3.json; 579 games with an older network are left out. 5-player games count half in the combined numbers.
 
 Levels: **Easy**, **Medium** and **Hard** are the search AI with more simulated games per decision. **Neural** looks a short way ahead and asks a trained network who is winning. **Rules** is the plain rule AI, kept only as a fixed baseline to measure against.
 
@@ -13,11 +13,11 @@ The levels are judged on this rating. It uses every finishing place, not just wi
 | Rules (baseline) | 916 |  |  | 112 | 277 |
 | Easy (plain search) | 1000 | 1000 |  | 80 | 506 |
 | Medium (plain search) | 1132 | 1120 | +12 | 78 | 536 |
-| Hard (plain search) | 1186 | 1240 | -54 | 76 | 605 |
-| Easy (network) | 1195 |  |  | 172 | 61 |
-| Medium (network) | 1313 |  |  | 169 | 63 |
-| Hard (network) | 1071 |  |  | 491 | 0 |
-| Expert (network) | 1071 |  |  | 491 | 0 |
+| Hard (plain search) | 1221 | 1240 | -19 | 70 | 794 |
+| Easy (network) | 1139 |  |  | 103 | 256 |
+| Medium (network) | 1250 |  |  | 106 | 244 |
+| Hard (network) | 1416 |  |  | 118 | 189 |
+| Expert (network) | 1333 |  |  | 112 | 206 |
 
 ## Time per turn
 
@@ -25,6 +25,11 @@ Average seconds an AI level thinks during one of its turns (turn card to the nex
 
 | Level | Seconds per turn | Turns measured |
 |---|---:|---:|
+| Hard (plain search) | 4.1 | 6283 |
+| Easy (network) | 0.1 | 7398 |
+| Medium (network) | 0.3 | 7081 |
+| Hard (network) | 1.5 | 7716 |
+| Expert (network) | 6.1 | 8367 |
 
 ## Head-to-head rating (wins only), tracked for information
 
@@ -36,10 +41,10 @@ Not used to judge the levels, but kept because it shows who actually wins. Chess
 | Easy (plain search) | 1000 |  | 39% | 27% |
 | Medium (plain search) | 1081 | 61% |  | 38% |
 | Hard (plain search) | 1169 | 73% | 62% |  |
-| Easy (network) | 1168 | 72% | 62% | 50% |
-| Medium (network) | 1250 | 81% | 73% | 61% |
-| Hard (network) | 1114 | 66% | 55% | 42% |
-| Expert (network) | 1114 | 66% | 55% | 42% |
+| Easy (network) | 1107 | 65% | 54% | 41% |
+| Medium (network) | 1218 | 78% | 69% | 57% |
+| Hard (network) | 1328 | 87% | 81% | 71% |
+| Expert (network) | 1347 | 88% | 82% | 74% |
 
 ## Head to head, 1 vs 1 games
 
@@ -50,11 +55,11 @@ Share of games won (number of games in brackets).
 | Rules (baseline) |  | 35% (26) | 11% (18) | 4% (27) | – | – | – | – |
 | Easy (plain search) | 65% (26) |  | 45% (69) | 26% (61) | – | – | – | – |
 | Medium (plain search) | 89% (18) | 55% (69) |  | 33% (61) | – | – | – | – |
-| Hard (plain search) | 96% (27) | 74% (61) | 67% (61) |  | 53% (15) | 31% (16) | – | – |
-| Easy (network) | – | – | – | 47% (15) |  | 23% (13) | – | – |
-| Medium (network) | – | – | – | 69% (16) | 77% (13) |  | – | – |
-| Hard (network) | – | – | – | – | – | – |  | – |
-| Expert (network) | – | – | – | – | – | – | – |  |
+| Hard (plain search) | 96% (27) | 74% (61) | 67% (61) |  | 53% (30) | 36% (25) | 15% (13) | 20% (15) |
+| Easy (network) | – | – | – | 47% (30) |  | 19% (21) | 0% (14) | 8% (13) |
+| Medium (network) | – | – | – | 64% (25) | 81% (21) |  | 8% (13) | 0% (8) |
+| Hard (network) | – | – | – | 85% (13) | 100% (14) | 92% (13) |  | 25% (12) |
+| Expert (network) | – | – | – | 80% (15) | 92% (13) | 100% (8) | 75% (12) |  |
 
 ## All setups combined
 
@@ -65,11 +70,11 @@ Whenever one of the two won the game, how often it was the row level (number of 
 | Rules (baseline) |  | 42% (84) | 26% (98) | 14% (121) | – | – | – | – |
 | Easy (plain search) | 58% (84) |  | 40% (232) | 28% (217) | – | – | – | – |
 | Medium (plain search) | 74% (98) | 60% (232) |  | 39% (249) | – | – | – | – |
-| Hard (plain search) | 86% (121) | 72% (217) | 61% (249) |  | 47% (34) | 41% (39) | – | – |
-| Easy (network) | – | – | – | 53% (34) |  | 35% (29) | – | – |
-| Medium (network) | – | – | – | 59% (39) | 65% (29) |  | – | – |
-| Hard (network) | – | – | – | – | – | – |  | – |
-| Expert (network) | – | – | – | – | – | – | – |  |
+| Hard (plain search) | 86% (121) | 72% (217) | 61% (249) |  | 54% (83) | 46% (88) | 29% (65) | 28% (65) |
+| Easy (network) | – | – | – | 46% (83) |  | 34% (86) | 16% (49) | 18% (55) |
+| Medium (network) | – | – | – | 54% (88) | 66% (86) |  | 30% (55) | 40% (58) |
+| Hard (network) | – | – | – | 71% (65) | 84% (49) | 70% (55) |  | 40% (69) |
+| Expert (network) | – | – | – | 72% (65) | 82% (55) | 60% (58) | 60% (69) |  |
 
 ## By setup
 
@@ -77,9 +82,9 @@ Share of games each level won, against a fair share for that setup.
 
 | Setup | Games | Fair share | Rules (baseline) | Easy (plain search) | Medium (plain search) | Hard (plain search) | Easy (network) | Medium (network) | Hard (network) | Expert (network) | Avg minutes per game |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 vs 1, 3 factions each | 155 | 50% | 10% (40) | 42% (78) | 49% (69) | 72% (94) | 25% (12) | 76% (17) | – | – | 6.3 |
-| 1 vs 1, 4 factions each | 151 | 50% | 26% (31) | 40% (78) | 51% (79) | 66% (86) | 44% (16) | 67% (12) | – | – | 10.4 |
-| 3 players, 2 factions each | 133 | 33% | 19% (52) | 24% (107) | 37% (99) | 45% (114) | 38% (16) | 27% (11) | – | – | 6.7 |
-| 4 players, 2 factions each | 123 | 25% | 13% (76) | 15% (111) | 27% (131) | 35% (147) | 20% (10) | 35% (17) | – | – | 11.4 |
-| 5 players, 1 faction each (counts half) | 109 | 20% | 10% (78) | 17% (132) | 22% (158) | 26% (164) | 29% (7) | 0% (6) | – | – | 4.6 |
+| 1 vs 1, 3 factions each | 215 | 50% | 10% (40) | 42% (78) | 49% (69) | 60% (124) | 30% (30) | 54% (37) | 72% (25) | 81% (27) | 16.4 |
+| 1 vs 1, 4 factions each | 211 | 50% | 26% (31) | 40% (78) | 51% (79) | 62% (108) | 21% (48) | 47% (30) | 81% (27) | 90% (21) | 16.3 |
+| 3 players, 2 factions each | 193 | 33% | 19% (52) | 24% (107) | 37% (99) | 39% (140) | 29% (58) | 31% (49) | 43% (28) | 46% (46) | 12.3 |
+| 4 players, 2 factions each | 183 | 25% | 13% (76) | 15% (111) | 27% (131) | 33% (192) | 9% (58) | 29% (65) | 34% (41) | 33% (58) | 18.2 |
+| 5 players, 1 faction each (counts half) | 169 | 20% | 10% (78) | 17% (132) | 22% (158) | 23% (230) | 19% (62) | 16% (63) | 22% (68) | 26% (54) | 12.1 |
 
