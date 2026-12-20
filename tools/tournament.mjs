@@ -25,7 +25,7 @@ const PLAYING = ['high', 'nn-low', 'nn-medium', 'nn-high', 'nn'];
 const LEVEL_NAMES = { rules: 'Rules (baseline)', low: 'Easy (plain search)', medium: 'Medium (plain search)', high: 'Hard (plain search)', 'nn-low': 'Easy (network)', 'nn-medium': 'Medium (network)', 'nn-high': 'Hard (network)', nn: 'Expert (network)' };
 const NET_LEVELS = LEVEL_IDS.filter((l) => l.startsWith('nn'));
 // Shown in the app until a level has played 20 tournament seats.
-const ESTIMATE = { 'nn-low': 1173, 'nn-medium': 1277, 'nn-high': 1390, nn: 1450 };
+const ESTIMATE = { 'nn-low': 1139, 'nn-medium': 1250, 'nn-high': 1416, nn: 1450 };
 // Every setup the user plays. weight: how much it counts in the combined numbers
 // (5-player games are rare for this group, so they count half).
 export const SETUPS = [
@@ -74,7 +74,7 @@ async function workerMain() {
     const winners = w?.winnerPlayer != null ? [w.winnerPlayer]
       : [...new Set((w?.tied || []).map((f) => players[f]))];
     const { place } = playerPlaces(g);
-    parentPort.postMessage({ ...plan, net: NEURAL_NET, looks: Object.fromEntries(NET_LEVELS.map((l) => [l, LEVELS[l].playouts])), winners, places: place, think: think.map((x) => Math.round(x / 100) / 10), turns, bonusRounds: g.bonusRound, secs: Math.round((Date.now() - t0) / 100) / 10 });
+    parentPort.postMessage({ ...plan, net: NEURAL_NET, looks: Object.fromEntries(NET_LEVELS.map((l) => [l, LEVELS[l].playouts])), depths: Object.fromEntries(NET_LEVELS.map((l) => [l, LEVELS[l].depth])), winners, places: place, think: think.map((x) => Math.round(x / 100) / 10), turns, bonusRounds: g.bonusRound, secs: Math.round((Date.now() - t0) / 100) / 10 });
   });
 }
 
@@ -92,7 +92,7 @@ export function writeReport(allGames) {
   // Likewise each network level's number of looks (games before 2026-12-19 noon: 20/80/240/640).
   const OLD_LOOKS = { 'nn-low': 20, 'nn-medium': 80, 'nn-high': 240, nn: 640 };
   const games = allGames.filter((g) => !g.levels.some((l) => l.startsWith('nn')) || ((g.net ?? 'models/neural-v1.json') === NEURAL_NET
-    && g.levels.every((l) => !l.startsWith('nn') || (g.looks ?? OLD_LOOKS)[l] === LEVELS[l].playouts)));
+    && g.levels.every((l) => !l.startsWith('nn') || ((g.looks ?? OLD_LOOKS)[l] === LEVELS[l].playouts && (g.depths?.[l] ?? 40) === LEVELS[l].depth))));
   const weightOf = (g) => SETUPS.find((s) => s.id === g.setup).weight;
   // Pairwise results: in each game the winner beats every player of another level. A tie
   // splits the win among the tied. Players who both lost say nothing about each other.
