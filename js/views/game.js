@@ -24,6 +24,42 @@ import { state, save } from '../store.js';
 import { esc, pct, num1, clamp } from '../ui.js';
 
 const ZOOMS = [1, 1.5, 2, 3];
+
+// A card's name that shows the card's text on hover (or a tap: it can take focus).
+const cardRef = (kind) => { const c = CARD_TYPES[kind]; return c ? `<span class="card-ref" tabindex="0" data-tip="${esc(c.text)}">${esc(c.name)}</span>` : ''; };
+const KIND_BY_NAME = new Map(Object.entries(CARD_TYPES).map(([k, c]) => [esc(c.name), k]));
+const CARD_NAMES = new RegExp(`\\b(${[...KIND_BY_NAME.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[-]/g, '\\-')).join('|')})\\b`, 'g');
+/** Escaped text with every card name in it made a cardRef. */
+const withCardRefs = (html) => html.replace(CARD_NAMES, (n) => cardRef(KIND_BY_NAME.get(n)));
+// One floating box for the card text, kept inside the screen.
+let tipFor = null; let tipAt = null; let tipWatch = 0;
+function showCardTip(el) {
+  tipFor = el; tipAt = el.getBoundingClientRect();
+  // The page is redrawn as the game goes on: follow the same card name, or close when it's gone.
+  clearInterval(tipWatch);
+  tipWatch = setInterval(() => {
+    if (tipFor.isConnected) { tipAt = tipFor.getBoundingClientRect(); return; }
+    const r = tipAt; // where it was: a removed element has no place of its own
+    const now = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest?.('.card-ref');
+    if (now && now.dataset.tip === tipFor.dataset.tip) tipFor = now; else hideCardTip();
+  }, 300);
+  let tip = document.getElementById('card-tip');
+  if (!tip) { tip = document.createElement('div'); tip.id = 'card-tip'; tip.setAttribute('role', 'tooltip'); document.body.append(tip); }
+  tip.textContent = el.dataset.tip; tip.hidden = false;
+  const r = el.getBoundingClientRect(); const w = tip.offsetWidth; const h = tip.offsetHeight;
+  tip.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+  tip.style.top = `${r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6}px`;
+}
+const hideCardTip = () => { clearInterval(tipWatch); tipFor = null; const tip = document.getElementById('card-tip'); if (tip) tip.hidden = true; };
+if (typeof document !== 'undefined' && !globalThis.__cardTips) {
+  globalThis.__cardTips = true;
+  document.addEventListener('mouseover', (e) => { const el = e.target.closest?.('.card-ref'); if (el) showCardTip(el); });
+  document.addEventListener('mouseout', (e) => { if (e.target.closest?.('.card-ref') && !e.relatedTarget?.closest?.('.card-ref')) hideCardTip(); });
+  document.addEventListener('focusin', (e) => { const el = e.target.closest?.('.card-ref'); if (el) showCardTip(el); else hideCardTip(); });
+  document.addEventListener('focusout', (e) => { if (e.target.closest?.('.card-ref')) hideCardTip(); });
+  document.addEventListener('scroll', hideCardTip, true);
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.card-ref')) hideCardTip(); });
+}
 const GAME_VERSION = 2;
 const MAX_UNDO = 30;
 // Actions that reveal something random or hidden: they can't be undone.
@@ -877,10 +913,10 @@ export function createGameView(root) {
     const cs = g.cardsSeen;
     if (!cs || cs.round !== g.round || !cs.list.length) return '';
     const items = cs.list.slice(-8).reverse().map((r) => {
-      const card = esc(CARD_TYPES[r.kind].name);
+      const card = cardRef(r.kind);
       const what = r.use === 'unit' ? `discarded ${card} for +1 unit` : r.use === 'desperate' ? `discarded ${card} for an extra special die`
         : `played <b>${card}</b>${r.cancelled ? ' <span class="fine">(cancelled by Intercept)</span>' : ''}`;
-      const nm = (k) => esc(CARD_TYPES[k].name);
+      const nm = (k) => cardRef(k);
       const extra = [];
       if (r.shown) extra.push(`Shown to everyone: ${r.shown.map(nm).join(', ')}`);
       if (r.kind === 'research' && r.picked) extra.push(`Kept <b>${nm(r.picked)}</b>; the others went to the bottom of the deck`);
@@ -1306,7 +1342,7 @@ export function createGameView(root) {
   function logPanel() {
     const g = G.g;
     const lines = g.log.slice(-60).reverse();
-    return `<details class="panel"><summary>Game log</summary><ul class="log">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`;
+    return `<details class="panel"><summary>Game log</summary><ul class="log">${lines.map((l) => `<li>${withCardRefs(esc(l))}</li>`).join('')}</ul></details>`;
   }
 
   function aiPanel(g, f) {

@@ -393,3 +393,7 @@ main:has(#view-game:not([hidden])) { max-width: none; padding: 8px 8px 0; }
 .row > .name-input { width: 0; flex: 1 1 0; min-width: 0; }
 .result-table .link { padding: 2px 0; margin-right: 8px; }
 .email { overflow-wrap: anywhere; } .infoset, .panel { min-width: 0; }
+.card-ref { border-bottom: 1px dotted currentColor; cursor: help; }
+.card-ref:focus { outline: none; background: var(--panel-2); border-radius: 3px; }
+#card-tip { position: fixed; z-index: 50; max-width: min(300px, calc(100vw - 16px)); padding: 8px 10px; background: var(--panel-2); color: var(--text, inherit);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .4); font-size: 13px; line-height: 1.4; pointer-events: none; }
