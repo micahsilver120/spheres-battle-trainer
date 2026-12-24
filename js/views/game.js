@@ -116,6 +116,7 @@ export function createGameView(root) {
   let attDice = null; // chosen dice for the next battle round (null = most)
   let defDice = null;
   let error = '';
+  let forfeit = null; // giving up, being confirmed: { p, step }: 0 = who, 1 and 2 = the two confirmations
   let viewer = null; // player whose hand is shown
   let lastActivePlayer = null;
   let cardPlay = null; // { player, cardId, faction, params, skipped }
@@ -185,6 +186,7 @@ export function createGameView(root) {
 
   function leaveOnline() {
     if (!online) return;
+    forfeit = null;
     online.unsub?.();
     if (online.room.status === 'lobby') { leaveRoom(online.t, online.code).catch(() => {}); forgetRoom(online.code); }
     online = null;
@@ -207,6 +209,8 @@ export function createGameView(root) {
         if (G.g?.phase === 'over' && !myRooms().find((x) => x.code === room.code)?.over) rememberRoom(room, { over: true });
         if (!G.g || `${G.g.log.length}|${G.g.phase}` !== before) { resetSelection(); error = ''; if (cardPlay?.player !== online.seat) cardPlay = null; }
         undo = [];
+        // My forfeit was overtaken by someone else's move: give up in the newer game.
+        if (online.gaveUp && G.g && G.g.phase !== 'over' && !hasForfeited(online.seat)) doForfeit(online.seat);
       }
     }
     if (root.isConnected) render();
@@ -251,6 +255,8 @@ export function createGameView(root) {
     if (!online || a.startsWith('online-') || ['zoom', 'export-games', 'hide-hand', 'ai-speed', 'save-game', 'new', 'abandon'].includes(a)) return true; // stepping out is always yours
     const me = online.seat;
     const g = G.g;
+    if (a.startsWith('forfeit')) return true; // giving up is always yours
+    if (hasForfeited(me)) return a === 'draw' && isHostMe(); // an AI plays for you now
     if (a === 'view-hand') return Number(el.dataset.p) === me;
     if (a === 'play-card' || a === 'discard') return true; // from my own hand; the rules check the timing
     if (a.startsWith('cp-') || a === 'cancel-target') return cardPlay?.player === me || controller() === me;
@@ -364,6 +370,49 @@ export function createGameView(root) {
     return g ? playerName(g, c) : G.draft.names[c];
   }
   function resetSelection() { from = null; target = null; amount = null; attDice = null; defDice = null; passPlace = false; }
+
+  // ----- giving up ----------------------------------------------------------------
+  const hasForfeited = (p) => Boolean(G.g?.forfeits?.includes(p));
+  const canForfeit = () => localHumans().filter((p) => !isAI(p) && !hasForfeited(p));
+  // With other people still in it the game goes on (an AI takes the seat); otherwise it ends.
+  const forfeitEnds = (p) => G.g.players - (G.g.forfeits?.length || 0) <= 2 || !humans().some((q) => q !== p);
+
+  function forfeitPanel() {
+    if (!G.g || G.g.phase === 'over') { forfeit = null; return ''; }
+    const who = canForfeit();
+    if (!who.length) return '';
+    if (forfeit && forfeit.step && !who.includes(forfeit.p)) forfeit = null;
+    if (!forfeit) return '<div class="forfeit"><button class="btn btn-danger" data-act="forfeit-open">Forfeit</button></div>';
+    const stay = '<button class="btn" data-act="forfeit-cancel">Keep playing</button>';
+    if (forfeit.step === 0) {
+      return `<div class="forfeit panel"><div class="mp-title">Who is forfeiting?</div>
+        <div class="choicelist">${who.map((p) => `<button class="btn btn-small" data-act="forfeit-who" data-p="${p}">${pName(G.g, p)}</button>`).join('')}${stay}</div></div>`;
+    }
+    const { p } = forfeit;
+    const name = who.length > 1 ? pName(G.g, p) : 'You';
+    const rated = !(G.imported && !online);
+    if (forfeit.step === 1) {
+      return `<div class="forfeit panel"><div class="mp-title">Forfeit this game?</div>
+        <p>${name} will finish ${G.g.forfeits?.length ? 'behind everyone still playing' : 'last'}${rated ? ', and it counts for the ratings like any other game' : ''}. ${forfeitEnds(p) ? 'The game ends now.' : `The others play on, and an AI takes over ${name === 'You' ? 'your' : 'their'} factions.`}</p>
+        <div class="actions">${stay}<button class="btn btn-danger" data-act="forfeit-1">Forfeit</button></div></div>`;
+    }
+    // The buttons swap sides, so tapping twice in the same place doesn't confirm both.
+    return `<div class="forfeit panel"><div class="mp-title">Are you sure?</div>
+      <p>This can't be undone.</p>
+      <div class="actions"><button class="btn btn-danger" data-act="forfeit-2">Yes, forfeit</button>${stay}</div></div>`;
+  }
+
+  function doForfeit(p) {
+    const end = forfeitEnds(p);
+    if (!act({ type: 'forfeit', player: p, end })) return;
+    if (!end) {
+      G.types = G.types.map((t, q) => (q === p ? 'ai' : t));
+      G.levels = Array.from({ length: G.g.players }, (_, q) => (q === p ? levelOnBoard('medium', G.g.board) : G.levels?.[q] || 'medium'));
+    }
+    if (online && p === online.seat) online.gaveUp = true;
+    undo = []; redo = []; resetSelection(); cardPlay = null; dealPick = null; viewer = null;
+    persist();
+  }
 
   const practice = () => !online && (G.types || []).includes('ai') && humans().length === 1;
 
@@ -1175,15 +1224,16 @@ export function createGameView(root) {
   function finishGame() {
     const g = G.g;
     if (!g || g.phase !== 'over' || G.result) return;
+    const aiSeat = (p) => isAI(p) && !hasForfeited(p); // a person who gave up is still the one who is rated
     if (G.imported && !online) {
       // A game loaded from a file isn't rated (it may also finish online and be rated there).
       const { place } = playerPlaces(g);
-      G.result = Array.from({ length: g.players }, (_, p) => ({ player: p, name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? levelOnBoard(G.levels?.[p] || 'medium', g.board) : null, place: place[p], before: null, after: null }));
+      G.result = Array.from({ length: g.players }, (_, p) => ({ player: p, name: playerName(g, p), type: aiSeat(p) ? 'ai' : 'human', level: aiSeat(p) ? levelOnBoard(G.levels?.[p] || 'medium', g.board) : null, place: place[p], before: null, after: null }));
       persist();
       return;
     }
     const seats = Array.from({ length: g.players }, (_, p) => ({
-      name: playerName(g, p), type: isAI(p) ? 'ai' : 'human', level: isAI(p) ? levelOnBoard(G.levels?.[p] || 'medium', g.board) : null,
+      name: playerName(g, p), type: aiSeat(p) ? 'ai' : 'human', level: aiSeat(p) ? levelOnBoard(G.levels?.[p] || 'medium', g.board) : null,
       ...(online && !useLocalRooms && online.room.seats[p]?.id ? { uid: online.room.seats[p].id } : {}), // online: the account, whatever the name
     }));
     const id = online ? `room-${online.code}-${online.room.created}` : `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -1196,7 +1246,7 @@ export function createGameView(root) {
   function overPanel() {
     const g = G.g;
     const ord = (n) => ['1st', '2nd', '3rd'][n - 1] || `${n}th`;
-    const rows = (G.result || []).slice().sort((a, b) => a.place - b.place).map((r) => `<tr><td>${ord(r.place)}</td><td>${esc(r.name)}${r.type === 'ai' ? ` <span class="fine">(AI ${AI_LEVELS.find(([v]) => v === r.level)?.[1] || ''})</span>` : ''}</td>
+    const rows = (G.result || []).slice().sort((a, b) => a.place - b.place).map((r) => `<tr><td>${ord(r.place)}</td><td>${esc(r.name)}${g.forfeits?.includes(r.player) ? ' <span class="fine">(forfeited)</span>' : ''}${r.type === 'ai' ? ` <span class="fine">(AI ${AI_LEVELS.find(([v]) => v === r.level)?.[1] || ''})</span>` : ''}</td>
       <td class="num">${r.after != null && G.excluded ? `${r.before} <span class="fine">(not counted)</span>` : r.after != null ? `${r.after} <span class="fine">(${r.after - r.before >= 0 ? '+' : ''}${r.after - r.before})</span>` : r.type === 'ai' ? `<span class="fine">${LEVEL_RATINGS[r.level] ?? ''}</span>` : '<span class="fine">not tracked</span>'}</td></tr>`).join('');
     const untracked = (G.result || []).some((r) => r.type === 'human' && r.after == null);
     return `<div class="panel"><div class="mp-title">Game over</div><p><b>${esc(g.winner.summary)}</b>${g.bonusRound ? ` after ${g.bonusRound} bonus round${g.bonusRound === 1 ? '' : 's'}` : ''}</p>
@@ -1374,7 +1424,7 @@ export function createGameView(root) {
       // Hide the open hand when the device passes to another player.
       const f = currentFaction(g);
       const ap = f === null ? null : playerOf(g, f);
-      if (soloHuman() !== null) viewer = soloHuman();
+      if (soloHuman() !== null) viewer = isAI(soloHuman()) ? null : soloHuman();
       else if (ap !== lastActivePlayer) { if (lastActivePlayer !== null && !isAI(ap)) viewer = null; lastActivePlayer = ap; }
       side = `${header()}
         ${error ? `<div class="panel error">${esc(error)}</div>` : ''}${onlineError ? `<div class="panel error">${esc(onlineError)}</div>` : ''}
@@ -1384,12 +1434,14 @@ export function createGameView(root) {
         ${handsPanel()}${G.info?.scores === false ? '' : trackerPanel() + scorePanel()}${G.info?.log === false ? '' : logPanel()}
         ${online ? '' : myRoomsPanel()}
         <div class="map-tools"><button class="link" data-act="save-game">Save this game to a file</button><span class="fine"> (load it later as a local game from the New game screen)</span></div>
-        <div class="map-tools"><button class="link" data-act="new">${online ? `Step out of this online game (it stays saved; come back with code ${online.code})` : 'Abandon this game and start a new one'}</button></div>`;
+        <div class="map-tools"><button class="link" data-act="new">${online ? `Step out of this online game (it stays saved; come back with code ${online.code})` : 'Abandon this game and start a new one'}</button></div>
+        ${forfeitPanel()}`;
     } else if (pendingLoad && !online) side = seatsPanel();
     else side = G.draft ? draftPanel() + (online ? '' : myRoomsPanel()) + '<div class="map-tools"><button class="link" data-act="save-game">Save this game to a file</button></div>' : online ? lobbyPanel() : setupPanel();
 
     const sp = (id) => (g ? g.spaces[id] : null);
     const arrow = g?.phase === 'battle' ? { from: g.battle.from, to: g.battle.to } : (from && target ? { from, to: target } : null);
+    const sideScroll = g ? root.querySelector('.game-side')?.scrollTop : 0;
     root.innerHTML = `
       <div class="game-layout">
         <div class="game-board">
@@ -1418,6 +1470,7 @@ export function createGameView(root) {
         </div>
         <aside class="game-side">${side}</aside>
       </div>`;
+    if (sideScroll) root.querySelector('.game-side').scrollTop = sideScroll; // on wide screens it scrolls by itself
     scheduleAI();
   }
 
@@ -1571,6 +1624,11 @@ export function createGameView(root) {
     const a = el.dataset.act;
     if (!mayAct(a, el)) { error = waitingFor() ? `Waiting for ${waitingFor()}.` : 'Not your move.'; render(); return; }
     switch (a) {
+      case 'forfeit-open': { const who = canForfeit(); forfeit = { p: who[0], step: who.length > 1 ? 0 : 1 }; break; }
+      case 'forfeit-who': forfeit = { p: Number(el.dataset.p), step: 1 }; break;
+      case 'forfeit-1': if (forfeit) forfeit.step = 2; break;
+      case 'forfeit-2': { const p = forfeit?.step === 2 ? forfeit.p : null; forfeit = null; if (p !== null) doForfeit(p); break; }
+      case 'forfeit-cancel': forfeit = null; break;
       case 'zoom': G.zoom = Number(el.dataset.z); persist(); break;
       case 'setup-players': G.setup.players = Number(el.dataset.n); persist(); break;
       case 'setup-per': G.setup.perPlayer = Number(el.dataset.n); persist(); break;
@@ -1801,6 +1859,7 @@ export function createGameView(root) {
       default: return;
     }
     render();
+    if (a.startsWith('forfeit')) root.querySelector('.forfeit, .result-table')?.scrollIntoView({ block: 'center' });
   });
 
   root.addEventListener('change', (e) => {

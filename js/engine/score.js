@@ -22,7 +22,8 @@ const tiedWith = (a, b) => KEYS.every((k) => a[k] === b[k]);
  */
 export function finalStandings(state, { optionalTiebreak = false } = {}) {
   const rows = standings(state);
-  let top = rows.filter((r) => tiedWith(r, rows[0]));
+  const live = rows.filter((r) => !state.forfeits?.includes(r.player)); // a player who forfeited can't win
+  let top = live.filter((r) => tiedWith(r, live[0]));
   if (top.length > 1 && optionalTiebreak) {
     top.sort((a, b) => b.production - a.production || b.oil - a.oil);
     top = top.filter((r) => r.production === top[0].production && r.oil === top[0].oil);
@@ -37,7 +38,7 @@ export function finalStandings(state, { optionalTiebreak = false } = {}) {
   } else {
     result.bonusRounds = true;
   }
-  const t = rows[0];
+  const t = live[0];
   result.summary = result.winnerFaction !== null
     ? `${factionName(state, result.winnerFaction)} wins with ${t.spheres} sphere${t.spheres === 1 ? '' : 's'}`
     : result.winnerPlayer !== null
@@ -49,6 +50,7 @@ export function finalStandings(state, { optionalTiebreak = false } = {}) {
 /**
  * Finishing places of the players (not factions). A player is ranked by their best faction;
  * if two players' best factions tie on every scoring key, their second-best decide, and so on.
+ * Players who forfeited come last, the first to forfeit at the very bottom.
  * Returns place[player] (1 = first; tied players share a place) and the ordered player list.
  */
 export function playerPlaces(state) {
@@ -58,7 +60,9 @@ export function playerPlaces(state) {
   const keyOf = (r) => keys.map((k) => r[k]);
   const cmp = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return b[i] - a[i]; return 0; };
   const byPlayer = Array.from({ length: state.players }, (_, p) => rows.filter((r) => r.player === p).map(keyOf).sort(cmp));
+  const outAt = (p) => { const i = (state.forfeits || []).indexOf(p); return i < 0 ? Infinity : i; };
   const cmpPlayers = (p, q) => {
+    if (outAt(p) !== outAt(q)) return outAt(p) > outAt(q) ? -1 : 1;
     const a = byPlayer[p]; const b = byPlayer[q];
     for (let i = 0; i < Math.max(a.length, b.length); i++) {
       if (!a[i]) return 1; if (!b[i]) return -1;

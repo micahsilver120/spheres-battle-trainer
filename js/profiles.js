@@ -167,6 +167,7 @@ export function recordGame(g, seats, rec, id) {
     bonusRounds: g.bonusRound || 0,
     winnerPlayer: g.winner?.winnerPlayer ?? null,
     summary: g.winner?.summary || '',
+    ...(g.forfeits ? { forfeits: g.forfeits } : {}), // players who gave up, in order
     rec, // newGame options + every action, so the game can be replayed and learned from
   });
 }

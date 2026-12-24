@@ -97,6 +97,31 @@ function endRound(state) {
   startRound(state);
 }
 
+/**
+ * A player gives up (not a rulebook rule: a way to stop a game in the app). They finish last.
+ * end: the game stops here and the others are placed by the board as it is. Without it the game
+ * goes on and someone else (an AI) plays their factions, which can no longer win.
+ */
+function forfeit(state, { player, end = false }) {
+  if (state.phase === 'over') throw new Error('the game is over');
+  if (!(player >= 0 && player < state.players)) throw new Error('no such player');
+  if (state.forfeits?.includes(player)) throw new Error(`${playerName(state, player)} has already forfeited`);
+  const stop = end || state.players - (state.forfeits?.length || 0) <= 2;
+  if (!stop && state.cards.deal?.player === player) throw new Error('deal the Diplomacy cards first');
+  state.forfeits = [...(state.forfeits || []), player];
+  log(state, `${playerName(state, player)} forfeits`);
+  if (!stop) return;
+  const result = finalStandings(state, { optionalTiebreak: true });
+  state.optionalTiebreakUsed = true; // no bonus rounds after a forfeit
+  if (result.bonusRounds) { result.bonusRounds = false; result.summary = result.summary.replace(/: bonus rounds$/, ''); }
+  if (state.players - state.forfeits.length === 1) result.summary = `${playerName(state, result.winnerPlayer)} wins`;
+  result.summary = `${playerName(state, player)} forfeited: ${result.summary}`;
+  state.turn = null; state.battle = null; state.stack = []; state.cards.deal = null; state.bonusFactions = [];
+  state.phase = 'over';
+  state.winner = result;
+  log(state, `Game over: ${result.summary}`);
+}
+
 // ----- control changes -------------------------------------------------------
 /** Faction f takes (or reinforces) a space. Draws a card at a point of interest. */
 export function takeControl(state, f, id, units, { annex = false } = {}) {
@@ -205,6 +230,7 @@ export function legalActions(state) {
 const CARD_ACTIONS = new Set(['card', 'resolveCard', 'discardForUnit', 'desperate', 'diplomacyDeal', 'forcesSplit']);
 
 export function applyAction(state, action) {
+  if (action.type === 'forfeit') { forfeit(state, action); return state; }
   if (state.cards?.deal && action.type !== 'diplomacyDeal') throw new Error(`waiting for ${playerName(state, state.cards.deal.player)} to deal the Diplomacy cards`);
   if (CARD_ACTIONS.has(action.type)) {
     CARD_HANDLERS[action.type](state, action);
