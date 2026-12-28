@@ -9,7 +9,7 @@ import {
   newGame, cloneState, activeFaction, legalActions, applyAction, movable, unitsOn, ownerOf,
   standings, summary, mobilizationCount, factionsPerPlayer, roundsFor, canAct, playerOf, handSize,
   factionName, playerName, cardOptions, cardFactions, cardFields, checkCard, discardOptions,
-  roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf, playerPlaces,
+  roundResult, CARD_TYPES, aiAction, spaceValue, mobilizingFaction, spacesOf, playerPlaces, aiPause,
 } from '../engine/index.js';
 import { LEVEL_RATINGS } from '../engine/level-ratings.js';
 import { levelOnBoard, isNetLevel } from '../engine/search.js';
@@ -136,7 +136,7 @@ export function createGameView(root) {
 
   // ----- online rooms -------------------------------------------------------------
   // The parts of G every device shares. View settings (zoom, AI speed) stay per device.
-  const SHARED = ['colors', 'info', 'draft', 'g', 'types', 'levels', 'rec', 'humanWindow', 'passes', 'ready'];
+  const SHARED = ['colors', 'info', 'draft', 'g', 'types', 'levels', 'rec', 'humanWindow', 'passes', 'ready', 'goOn'];
   let online = null; // { t, code, room, seat, v, chain, unsub }
   let localG = null; // this device's own game, kept while in a room
   let localT = null;
@@ -260,9 +260,9 @@ export function createGameView(root) {
     if (a === 'view-hand') return Number(el.dataset.p) === me;
     if (a === 'play-card' || a === 'discard') return true; // from my own hand; the rules check the timing
     if (a.startsWith('cp-') || a === 'cancel-target') return cardPlay?.player === me || controller() === me;
-    if (a === 'resolve-card' || a === 'mob-continue') return true;
+    if (a === 'resolve-card' || a === 'mob-continue' || a === 'go-on') return true;
     if (a === 'sf-split' || a === 'round-ready') return Number(el.dataset.p) === me;
-    if (g?.phase === 'battle' && ['let-roll', 'resolve'].includes(a) && isAI(playerOf(g, g.battle.attacker))) return playerOf(g, g.battle.defender) === me;
+    if (g?.phase === 'battle' && a === 'resolve' && isAI(playerOf(g, g.battle.attacker))) return playerOf(g, g.battle.defender) === me;
     const c = controller();
     return c === me || c === 'any' || (c === 'host' && isHostMe());
   }
@@ -538,6 +538,7 @@ export function createGameView(root) {
     const s = G.setup;
     const n = setupFactions();
     G.imported = false; // a new game, whatever was played here before
+    G.humanWindow = null; G.passes = null; G.ready = null; G.goOn = null; // answers given in the last game
     G.colors = setupColors().slice();
     G.info = { ...infoDefaults(), ...(s.info || {}) };
     G.draft = {
@@ -1025,12 +1026,10 @@ export function createGameView(root) {
         ${attAI && !defHuman ? '<p class="fine">AI battle…</p>' : readyRow(g)}</div>`;
     }
     if (attAI) {
-      const waiting = defHuman && g.cards.hands[playerOf(g, b.defender)].length && b.rounds === 0 && G.humanWindow !== battleKey(g);
       return `<div class="panel">${head}
         <div class="counts"><span><span class="dot att"></span>Attackers <b>${b.att}</b></span><span><span class="dot def"></span>Defenders <b>${def}</b></span></div>
         ${oddsBar(b.att, def, specials)}${b.last ? diceView(b.last) : ''}
-        ${waiting ? `<p>${facName(g, b.attacker)} attacks you. You may play Anti-Air, Sub Strike or another card from your hand below first.</p>
-          <div class="actions"><button class="btn btn-primary" data-act="let-roll">Continue: they roll</button></div>` : '<p class="fine">The AI is attacking…</p>'}</div>`;
+        <p class="fine">The AI is attacking…</p></div>`;
     }
     const r = legal().find((x) => x.type === 'roll');
     const declare = b.rounds === 0
@@ -1063,6 +1062,39 @@ export function createGameView(root) {
     return `<div class="panel"><div class="mp-title">Mobilization is starting</div>
       <p>Before anyone places units, any player may play <b>Arms Race</b> from their hand below (choose any faction to place first or last).</p>
       <div class="actions"><button class="btn btn-primary" data-act="mob-continue">Continue: start placing</button></div></div>`;
+  }
+
+  // The computer waits while a person holds a card that fits this moment (see engine/pauses.js),
+  // until each of them plays it or lets the computer go on. Nobody is asked without such a card.
+  function pauseNow(g) {
+    const w = aiPause(g, isAI);
+    if (!w) return null;
+    const done = G.goOn?.key === w.key ? G.goOn.players : [];
+    const waiting = Object.keys(w.options).map(Number).filter((p) => !done.includes(p));
+    return waiting.length ? { ...w, waiting } : null;
+  }
+  function pausePanel(g) {
+    const w = pauseNow(g);
+    if (!w || (online && !w.waiting.includes(online.seat))) return ''; // online, others aren't told who could play
+    const S = B().SPACES;
+    const f = w.reason === 'attack' ? g.battle.attacker : currentFaction(g);
+    const who = `${facName(g, f)} (${pName(g, playerOf(g, f))})`;
+    const lm = g.turn?.lastMove;
+    const [title, what, go] = {
+      turn: ['An AI turn is starting', `${who} is about to take its turn.`, 'Let them play'],
+      attack: ['An AI attack is declared', `${who} attacks ${w.reason === 'attack' ? `<b>${esc(S.get(g.battle.to).name)}</b> (${facName(g, g.battle.defender)}) from ${esc(S.get(g.battle.from).name)}` : ''}. Nothing is rolled yet.`, 'Let them roll'],
+      sea: ['An AI moved to sea', `${who} moved ${lm?.units} unit${lm?.units === 1 ? '' : 's'} into <b>${esc(S.get(lm?.to)?.name || '')}</b>.`, 'Let them go on'],
+      mobilize: ['Mobilization is nearly over', `${who} places last. After that, mobilization cards can't be played this round.`, 'Let them place'],
+    }[w.reason];
+    // At a shared device, don't say who holds what.
+    const me = soloHuman();
+    const kinds = new Set();
+    const cards = me === null ? [] : w.options[me].filter((o) => !kinds.has(o.kind) && kinds.add(o.kind));
+    const play = cards.map((o) => `<button class="btn" data-act="play-card" data-card="${o.card.id}" data-f="${o.faction}">Play ${esc(CARD_TYPES[o.kind].name)}</button>`).join('');
+    return `<div class="panel panel-alert"><div class="mp-title">${title}</div><p>${what}</p>
+      ${cards.length ? cards.map((o) => `<p class="fine"><b>${esc(CARD_TYPES[o.kind].name)}:</b> ${esc(CARD_TYPES[o.kind].text)}</p>`).join('')
+    : '<p>Someone here can play a card now. If it\'s you, open your hand below.</p>'}
+      <div class="actions"><button class="btn btn-primary" data-act="go-on">${go}</button>${play}</div></div>`;
   }
 
   function mobilizePanel() {
@@ -1214,7 +1246,7 @@ export function createGameView(root) {
     clearTimeout(aiTimer); aiTimer = null;
     Object.assign(G, {
       g: gm.g || null, draft: gm.draft || null, colors: gm.colors, info: gm.info || infoDefaults(), types: gm.types, levels: gm.levels,
-      rec: null, result: null, imported: true, excluded: false, gameId: null, humanWindow: null, passes: null, ready: null,
+      rec: null, result: null, imported: true, excluded: false, gameId: null, humanWindow: null, passes: null, ready: null, goOn: null,
     });
     G.setup = { ...G.setup, board: (gm.g || gm.draft).board, players: (gm.types || []).length || G.setup.players };
     thinking = null; undo = []; redo = []; resetSelection(); cardPlay = null; dealPick = null; viewer = null; error = '';
@@ -1407,6 +1439,8 @@ export function createGameView(root) {
     if (g.phase === 'over') { finishGame(); return overPanel(); }
     if (awaitingDraw(g)) return drawPanel();
     const f = currentFaction(g);
+    const paused = cardPlay ? '' : pausePanel(g);
+    if (paused) return paused + (g.phase === 'battle' ? battlePanel() : lastBattlePanel(g));
     if (g.phase !== 'battle' && f !== null && isAI(playerOf(g, f))) return aiPanel(g, f) + lastBattlePanel(g);
     if (online && g.phase !== 'battle' && f !== null && playerOf(g, f) !== online.seat) {
       return `<div class="panel"><p>Waiting for <b>${pName(g, playerOf(g, f))}</b> (${facName(g, f)})…</p>${onlineBar()}</div>${lastBattlePanel(g)}`;
@@ -1493,7 +1527,7 @@ export function createGameView(root) {
       return isAI(d.players[d.picks.length]) ? () => pick(aiDraftPick(d)) : null;
     }
     const g = G.g;
-    if (!g || g.phase === 'over' || cardPlay || g.cards.deal || needMobWindow(g)) return null;
+    if (!g || g.phase === 'over' || cardPlay || g.cards.deal || needMobWindow(g) || pauseNow(g)) return null;
     if (awaitingDraw(g)) {
       if (!online && (!(G.types || []).includes('ai') || humans().length >= 2)) return null;
       return () => { activeFaction(g); G.rec?.actions.push({ type: 'draw' }); if (!practice()) undo = []; persist(); };
@@ -1502,8 +1536,7 @@ export function createGameView(root) {
       const b = g.battle;
       const defP = playerOf(g, b.defender);
       if (isAI(playerOf(g, b.attacker)) && !isAI(defP) && (g.cards.hands[defP].length || b.specialForces.def)) {
-        // Give the human defender a chance to play cards before the AI rolls or applies losses.
-        if (b.rounds === 0 && !b.pending && !b.won && G.humanWindow !== battleKey(g)) return null;
+        // Give the human defender a chance to play cards before the AI applies losses.
         if (b.pending) {
           if (neuralMayAct(g) && searchWorker()) return () => think();
           const a = aiAction(g, ruleAI(g));
@@ -1532,7 +1565,7 @@ export function createGameView(root) {
           if (G.g === t.g && momentOf(G.g) === t.stamp) {
             const a = e.data.action;
             // Nothing to do, or only "apply the losses" while a person may still play a card: the person goes on.
-            if (!e.data.error && (!a || (a.type === 'resolve' && humanMayAnswer(G.g)))) keptStill = t.stamp;
+            if (!e.data.error && (!a || (a.type === 'resolve' && humanMayAnswer(G.g)))) keptStill = { g: t.g, stamp: t.stamp };
             else if (a) aiAct(a);
             else if (e.data.error) { console.warn('Search AI failed:', e.data.error); const a = aiAction(G.g, isAI); if (a) aiAct(a); }
           }
@@ -1550,12 +1583,13 @@ export function createGameView(root) {
   }
   // Neural players decide about their cards themselves, also when it isn't their move.
   // keptStill: the moment they were last asked and did nothing, so they aren't asked twice.
+  // It holds the game too: after an undo or in a new game, the same counts can be another moment.
   let keptStill = null;
   const isNeural = (g) => (p) => isAI(p) && isNetLevel(levelOnBoard(G.levels?.[p], g.board));
   const ruleAI = (g) => { const n = isNeural(g); return searchWorker() ? (p) => isAI(p) && !n(p) : isAI; };
   const momentOf = (g) => [g.round, g.drawn, g.log.length, g.phase, g.stack.length, g.turn?.used, g.battle?.rounds, g.battle?.pending ? g.battle.pending.events.length : -1].join('|');
   function neuralMayAct(g) {
-    if (keptStill === momentOf(g)) return false;
+    if (keptStill?.g === g && keptStill.stamp === momentOf(g)) return false;
     const n = isNeural(g);
     return (g.phase === 'battle' && !g.stack.length && n(playerOf(g, g.battle.attacker))) || stepIns(g, n).length > 0;
   }
@@ -1706,7 +1740,14 @@ export function createGameView(root) {
       }
       case 'setup-type': { const t = G.setup.types || []; t[Number(el.dataset.p)] = el.dataset.v; G.setup.types = t; persist(); break; }
       case 'ai-speed': G.aiSpeed = Number(el.dataset.i); persist(); break;
-      case 'let-roll': G.humanWindow = battleKey(g); persist(); break;
+      case 'go-on': {
+        const w = pauseNow(g);
+        if (!w) break;
+        const done = G.goOn?.key === w.key ? G.goOn.players : [];
+        G.goOn = { key: w.key, players: [...new Set([...done, ...(online ? [online.seat] : w.waiting)])] };
+        persist();
+        break;
+      }
       case 'setup-info': G.setup.info = { ...infoDefaults(), ...(G.setup.info || {}), [el.dataset.k]: el.dataset.v === '1' }; persist(); break;
       case 'draft-ready': G.draft.ready = true; persist(); break;
       case 'deal':
@@ -1735,7 +1776,7 @@ export function createGameView(root) {
             redo.push({ s: G.g, actions: G.rec ? G.rec.actions.slice(u.n) : [] });
             clearTimeout(aiTimer); aiTimer = null; thinking = null; // an AI move being worked out is dropped
           }
-          G.g = u.s;
+          G.g = u.s; G.goOn = null; // ask again about the AI turns to come
           if (G.rec) G.rec.actions.length = u.n;
           resetSelection(); cardPlay = null; dealPick = null; error = ''; persist();
         }
@@ -1745,7 +1786,7 @@ export function createGameView(root) {
           const r = redo.pop();
           undo.push({ s: G.g, n: G.rec?.actions.length ?? 0 });
           clearTimeout(aiTimer); aiTimer = null; thinking = null;
-          G.g = r.s;
+          G.g = r.s; G.goOn = null;
           if (G.rec) G.rec.actions.push(...r.actions);
           resetSelection(); cardPlay = null; dealPick = null; error = ''; persist();
         }
@@ -1819,7 +1860,7 @@ export function createGameView(root) {
       }
       case 'view-hand': { const p = Number(el.dataset.p); viewer = viewer === p ? null : p; break; }
       case 'hide-hand': viewer = null; break;
-      case 'play-card': startCardPlay(viewer, Number(el.dataset.card), Number(el.dataset.f)); break;
+      case 'play-card': startCardPlay(viewer ?? soloHuman(), Number(el.dataset.card), Number(el.dataset.f)); break;
       case 'discard': {
         const type = discardOptions(g, viewer) === 'unit' ? 'discardForUnit' : 'desperate';
         act({ type, player: viewer, card: Number(el.dataset.card) });
