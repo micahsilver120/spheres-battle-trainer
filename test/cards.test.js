@@ -342,3 +342,26 @@ test('Research, Revolution and Diplomacy record what everyone was shown and what
   assert.deepEqual(rec.kept, [d[0].kind, d[1].kind]);
   assert.deepEqual(rec.gave, { 1: d[2].kind, 2: d[3].kind });
 });
+
+test('A played card says what it was aimed at, also when it is cancelled', () => {
+  const g = position([['fra', 0, 4], ['ger', 1, 2]]);
+  g.round = 2;
+  give(g, 1, 'intercept');
+  play(g, 0, give(g, 0, 'icbm'), { target: 'ger' });
+  const rec = g.cardsSeen.list.at(-1);
+  assert.match(rec.where, /^on Germany \(.+\)$/);
+  assert.ok(g.log.some((l) => l.includes('plays ICBM') && l.includes(rec.where)));
+  play(g, 1, g.cards.hands[1].find((c) => c.kind === 'intercept').id);
+  assert.equal(g.stack.length, 0);
+  assert.ok(rec.cancelled && rec.where);
+
+  const n = position([['fra', 0, 4], ['ger', 1, 2]]);
+  const cost = ['sniper', 'draft', 'surface'].map((k) => give(n, 0, k));
+  play(n, 0, give(n, 0, 'nuclearMissile'), { target: 'ger', discards: cost });
+  assert.match(n.cardsSeen.list.at(-1).where, /^on Germany/);
+
+  const c = position([['fra', 0, 4], ['ger', 1, 2]]);
+  c.phase = 'mobilize'; c.mobilize = { order: [1], index: 0, remaining: 1, placedAny: false };
+  play(c, 1, give(c, 1, 'ceaseFire'), { target: 'ger' });
+  assert.equal(c.cardsSeen.list.at(-1).where, 'on Germany');
+});

@@ -976,7 +976,7 @@ export function createGameView(root) {
         for (const [p, k] of Object.entries(r.gave || {})) extra.push(`Gave <b>${nm(k)}</b> to ${pName(g, Number(p))}`);
       }
       if (r.kind === 'diplomacy' && r.shown && !r.kept && g.cards.deal) extra.push('Dealing now…');
-      return `<li>${pName(g, r.player)} ${what}${r.faction != null ? ` <span class="fine">for</span> ${facName(g, r.faction)}` : ''}${extra.length ? `<div class="fine">${extra.join('<br>')}</div>` : ''}</li>`;
+      return `<li>${pName(g, r.player)} ${what}${r.faction != null ? ` <span class="fine">for</span> ${facName(g, r.faction)}` : ''}${r.where ? `<div>${esc(r.where[0].toUpperCase() + r.where.slice(1))}</div>` : ''}${extra.length ? `<div class="fine">${extra.join('<br>')}</div>` : ''}</li>`;
     }).join('');
     return `<div class="panel"><div class="mp-title">Cards played this round</div><ul class="seen-cards">${items}</ul></div>`;
   }
@@ -1115,8 +1115,10 @@ export function createGameView(root) {
     const g = G.g;
     const top = g.stack.at(-1);
     const drone = top.kind === 'drone';
+    const seen = g.cardsSeen?.list[top.seen];
+    const where = seen?.kind === top.kind ? seen.where : '';
     return `<div class="panel panel-alert"><div class="mp-title">${esc(CARD_TYPES[top.kind].name)} played</div>
-      <p>${pName(g, top.player)} played <b>${esc(CARD_TYPES[top.kind].name)}</b> for ${facName(g, top.faction)}.</p>
+      <p>${pName(g, top.player)} played <b>${esc(CARD_TYPES[top.kind].name)}</b> for ${facName(g, top.faction)}${where ? `, ${esc(where)}` : ''}.</p>
       <p class="fine">${esc(CARD_TYPES[top.kind].text)}</p>
       <p>Anyone who wants to answer with Intercept${drone ? ' (or the defender with Anti-Air)' : ''} opens their hand below and plays it now.</p>
       ${online ? stackOnline(g, top) : '<div class="actions"><button class="btn btn-primary" data-act="resolve-card">No answer: go ahead</button></div>'}</div>`;

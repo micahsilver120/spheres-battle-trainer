@@ -571,6 +571,27 @@ function seenRecord(state, entry) {
   return rec && rec.kind === entry.kind && rec.round === state.round ? rec : null;
 }
 
+/** What a card is aimed at, in words ("on Germany (Blue)"), or '' for cards without a target. */
+function targetText(state, { kind, faction, params }) {
+  const held = (id) => { const o = ownerOf(state, id); return `${sname(state, id)}${o === null || o === faction ? '' : ` (${fname(state, o)})`}`; };
+  const b = state.battle;
+  switch (kind) {
+    case 'ceaseFire': case 'nuclearMissile': case 'icbm': case 'rocketFire': return `on ${held(params.target)}`;
+    case 'charismaticLeader': case 'resupply': case 'surface': return `in ${sname(state, params.to)}`;
+    case 'conversion': return `in ${[params.first, params.second].filter(Boolean).map((id) => sname(state, id)).join(' and ')}`;
+    case 'maritimePower': return `in ${params.to.map((id) => sname(state, id)).join(' and ')}`;
+    case 'oilBoom': { const oil = oilOf(state, faction); return oil.length ? `in ${oil.map((id) => sname(state, id)).join(', ')}` : ''; }
+    case 'paradrop': return `from ${sname(state, params.base)} to ${held(params.target)}`;
+    case 'conspiracy': return `on ${fname(state, params.target)}'s turn cards (${params.place} of the deck)`;
+    case 'armsRace': return `on ${fname(state, params.target)} (places ${params.position})`;
+    case 'sparkUnrest': return `on ${fname(state, state.turn.faction)}'s turn${b ? `, stopping the attack on ${held(b.to)}` : ''}`;
+    case 'subStrike': if (!b) return `in ${held(state.turn.lastMove.to)}`; // falls through: against an attack
+    case 'antiAir': case 'drone': case 'bombard': case 'carrierSupport': case 'sniper': case 'heavyArmor': case 'eliteUnit': case 'combatCopter': case 'specialForces':
+      return b ? `in the battle for ${sname(state, b.to)}` : '';
+    default: return '';
+  }
+}
+
 function playCard(state, action) {
   const { player, card: cardId } = action;
   const held = state.cards.hands[player]?.find((c) => c.id === cardId);
@@ -582,9 +603,10 @@ function playCard(state, action) {
   const ctx = { player, faction, kind, card: cardId, params };
   EFFECTS[kind].check?.(state, ctx);
   takeFromHand(state, player, cardId);
-  const entry = { card: held, kind, player, faction, params, seen: noteCard(state, { player, faction, kind, use: 'play' }) };
+  const where = targetText(state, ctx);
+  const entry = { card: held, kind, player, faction, params, seen: noteCard(state, { player, faction, kind, use: 'play', ...(where && { where }) }) };
   ctx.entry = entry;
-  log(state, `${playerName(state, player)} plays ${CARD_TYPES[kind].name} for ${fname(state, faction)}`);
+  log(state, `${playerName(state, player)} plays ${CARD_TYPES[kind].name} for ${fname(state, faction)}${where && ` ${where}`}`);
   EFFECTS[kind].onPlay?.(state, ctx);
   state.stack.push(entry);
   if (!someoneCanRespond(state, entry)) resolveStack(state);
